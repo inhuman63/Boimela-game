@@ -60,7 +60,6 @@ revoke all on table public.players  from public, anon, authenticated;
 revoke all on table public.runs     from public, anon, authenticated;
 
 revoke all on sequence public.players_id_seq from public, anon, authenticated;
-revoke all on sequence public.runs_id_seq    from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------------
 -- 4. RPC: register(p_name text, p_phone text)
@@ -104,7 +103,7 @@ begin
     return json_build_object('ok', false, 'error', 'PHONE_TAKEN');
   end if;
 
-  if v_player.name = v_name then
+  if lower(v_player.name) = lower(v_name) then
     return json_build_object('ok', true, 'token', v_player.token);
   end if;
 

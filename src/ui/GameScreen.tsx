@@ -14,11 +14,14 @@ export function GameScreen({ token, onGameOver, onTokenInvalid, onBack }: Props)
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [phase, setPhase] = useState<'starting' | 'playing' | 'error'>('starting');
   const [errorCode, setErrorCode] = useState<ApiErrorCode>('UNKNOWN');
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     let destroy: (() => void) | null = null;
     let overFired = false;
+
+    setPhase('starting');
 
     const boot = async () => {
       const started = await startRun(token);
@@ -74,7 +77,14 @@ export function GameScreen({ token, onGameOver, onTokenInvalid, onBack }: Props)
         destroy = null;
       }
     };
-  }, [token, onGameOver, onTokenInvalid]);
+  }, [token, onGameOver, onTokenInvalid, attempt]);
+
+  const retry = () => {
+    setErrorCode('UNKNOWN');
+    setAttempt((n) => n + 1);
+  };
+
+  const canRetry = errorCode === 'NETWORK' || errorCode === 'UNKNOWN';
 
   return (
     <div className="game-page">
@@ -91,7 +101,16 @@ export function GameScreen({ token, onGameOver, onTokenInvalid, onBack }: Props)
             <p className="error-banner" role="alert">
               {messageFor(errorCode)}
             </p>
-            <button type="button" className="btn btn--primary" onClick={onBack}>
+            {canRetry && (
+              <button type="button" className="btn btn--primary" onClick={retry}>
+                আবার চেষ্টা করুন
+              </button>
+            )}
+            <button
+              type="button"
+              className={canRetry ? 'btn btn--secondary' : 'btn btn--primary'}
+              onClick={onBack}
+            >
               হোমে ফিরে যান
             </button>
           </div>

@@ -1,0 +1,102 @@
+import { useEffect, useRef, useState } from 'react';
+import { startGame } from '../game';
+import { startRun, type ApiErrorCode, type RunResult } from './api';
+import { messageFor } from './messages';
+
+type Props = {
+  token: string;
+  onGameOver: (result: RunResult, runId: string) => void;
+  onTokenInvalid: () => void;
+  onBack: () => void;
+};
+
+export function GameScreen({ token, onGameOver, onTokenInvalid, onBack }: Props) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [phase, setPhase] = useState<'starting' | 'playing' | 'error'>('starting');
+  const [errorCode, setErrorCode] = useState<ApiErrorCode>('UNKNOWN');
+
+  useEffect(() => {
+    let cancelled = false;
+    let destroy: (() => void) | null = null;
+    let overFired = false;
+
+    const boot = async () => {
+      const started = await startRun(token);
+      if (cancelled) return;
+
+      if (!started.ok) {
+        if (started.error === 'BAD_TOKEN') {
+          onTokenInvalid();
+          return;
+        }
+        setErrorCode(started.error);
+        setPhase('error');
+        return;
+      }
+
+      const runId = started.run_id;
+      const parent = containerRef.current;
+      if (!parent) {
+        setErrorCode('UNKNOWN');
+        setPhase('error');
+        return;
+      }
+
+      try {
+        setPhase('playing');
+        destroy = startGame(parent, (result) => {
+          if (overFired) return;
+          overFired = true;
+          const distance = Number.isFinite(result.distance)
+            ? Math.max(0, Math.round(result.distance))
+            : 0;
+          const books = Number.isFinite(result.books) ? Math.max(0, Math.round(result.books)) : 0;
+          onGameOver({ distance, books }, runId);
+        });
+      } catch {
+        if (!cancelled) {
+          setErrorCode('UNKNOWN');
+          setPhase('error');
+        }
+      }
+    };
+
+    void boot();
+
+    return () => {
+      cancelled = true;
+      if (destroy) {
+        try {
+          destroy();
+        } catch {
+          // ignore cleanup errors
+        }
+        destroy = null;
+      }
+    };
+  }, [token, onGameOver, onTokenInvalid]);
+
+  return (
+    <div className="game-page">
+      <div className="game-root" ref={containerRef} />
+      {phase === 'starting' && (
+        <div className="game-overlay" role="status" aria-live="polite">
+          <span className="spinner spinner--green" aria-hidden="true" />
+          <p className="overlay-title">খেলা প্রস্তুত হচ্ছে…</p>
+        </div>
+      )}
+      {phase === 'error' && (
+        <div className="game-overlay">
+          <div className="card overlay-card">
+            <p className="error-banner" role="alert">
+              {messageFor(errorCode)}
+            </p>
+            <button type="button" className="btn btn--primary" onClick={onBack}>
+              হোমে ফিরে যান
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

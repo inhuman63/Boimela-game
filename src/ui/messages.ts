@@ -18,3 +18,45 @@ export function messageFor(code: ApiErrorCode): string {
 }
 
 export const EVENT_NOTE = 'সন্দেহজনক স্কোর যাচাই করে আয়োজকরা বাতিল করতে পারেন।';
+
+/** Fixed game-over messages from DESIGN_V2.md; one is shown after each run. */
+export const GAME_OVER_MESSAGES = [
+  'আজকের দশ পাতা পড়া, আগামী দিনের বড় শক্তি।',
+  'বই প্রশ্ন করতে শেখায়, আর প্রশ্ন থেকেই জ্ঞান শুরু।',
+  'ফোনটা একটু রাখো, একটা গল্প তোমার অপেক্ষায়।',
+  'AI দিয়ে বোঝো, কিন্তু ভাবনাটা নিজের রাখো।',
+  'AI ভুল করতে পারে। তথ্য যাচাই করে নাও।',
+  'AI-কে উত্তর নয়, বুঝিয়ে দিতে বলো।',
+  'যত বেশি পড়বে, তত ভালো প্রশ্ন করতে পারবে।',
+  'বইমেলা থেকে আজ অন্তত একটা বই উল্টে দেখো।',
+  'প্রযুক্তি শেখো, বইকে সঙ্গে রেখো।',
+  'ইতিহাস পড়ো, বিজয়ের গল্পটা নিজে জানো।',
+  'ব্যক্তিগত তথ্য AI-কে দেওয়ার আগে দুবার ভাবো।',
+  'পড়া শুরু করতে সঠিক সময় লাগে না, একটা বই লাগে।',
+] as const;
+
+const LAST_MESSAGE_KEY = 'boimela.lastMessage.v1';
+
+/** Pick one game-over message at random, never the same twice in a row. */
+export function pickGameOverMessage(): string {
+  const count = GAME_OVER_MESSAGES.length;
+  let last = -1;
+  try {
+    const raw = localStorage.getItem(LAST_MESSAGE_KEY);
+    if (raw !== null) {
+      const n = Number(raw);
+      if (Number.isInteger(n) && n >= 0 && n < count) last = n;
+    }
+  } catch {
+    // ignore storage failures (private mode)
+  }
+  const span = last === -1 ? count : count - 1;
+  let index = Math.floor(Math.random() * span);
+  if (last !== -1 && index >= last) index += 1;
+  try {
+    localStorage.setItem(LAST_MESSAGE_KEY, String(index));
+  } catch {
+    // ignore storage failures (private mode)
+  }
+  return GAME_OVER_MESSAGES[index];
+}

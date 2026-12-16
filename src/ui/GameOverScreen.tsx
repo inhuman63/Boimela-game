@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import type { ApiErrorCode, RunResult } from './api';
 import { Leaderboard } from './Leaderboard';
-import { EVENT_NOTE, messageFor } from './messages';
+import { EVENT_NOTE, messageFor, pickGameOverMessage } from './messages';
 
 export type SubmitState =
   | { phase: 'submitting' }
@@ -25,6 +26,7 @@ export function GameOverScreen({
   onRegister,
 }: Props) {
   const errorCode = state.phase === 'error' ? state.code : null;
+  const [motivation] = useState(() => pickGameOverMessage());
 
   return (
     <div className="screen">
@@ -62,6 +64,9 @@ export function GameOverScreen({
           </div>
           <p className="muted small center">
             স্কোর = দূরত্ব {result.distance} + বই {result.books} × ৫০
+          </p>
+          <p className="gameover-message" role="note">
+            {motivation}
           </p>
           <button type="button" className="btn btn--primary btn--big" onClick={onPlayAgain}>
             আবার খেলুন

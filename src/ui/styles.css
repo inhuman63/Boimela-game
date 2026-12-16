@@ -555,6 +555,18 @@ input {
   text-overflow: ellipsis;
 }
 
+.gameover-message {
+  background: var(--green-soft);
+  border: 2px solid rgba(46, 125, 50, 0.4);
+  border-radius: 14px;
+  padding: 12px 14px;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.55;
+  color: var(--green-dark);
+  text-align: center;
+}
+
 /* ---------- Spinner ---------- */
 
 .spinner {

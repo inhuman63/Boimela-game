@@ -13,9 +13,15 @@
 
 import Phaser from 'phaser';
 import { COLORS, VIEW_H, VIEW_W } from './config';
-import { RunnerScene } from './scene';
+import { RunnerScene, type RunnerSceneOptions } from './scene';
 
 export type RunResult = { distance: number; books: number };
+
+/** Extra optional behaviour for the first run (the contract stays 2 args). */
+export interface GameOptions extends RunnerSceneOptions {
+  /** Called once when the first-run tap hint has been dismissed. */
+  onTapHintDone?: () => void;
+}
 
 /** Portrait base resolution (9:16), scaled to fit the host with Scale.FIT. */
 const BASE_W = 360;
@@ -53,7 +59,11 @@ function buildGame(parent: HTMLElement): Phaser.Game {
   });
 }
 
-export function startGame(parent: HTMLElement, onGameOver: (r: RunResult) => void): () => void {
+export function startGame(
+  parent: HTMLElement,
+  onGameOver: (r: RunResult) => void,
+  options: GameOptions = {},
+): () => void {
   let over = false;
   let destroyed = false;
   let game: Phaser.Game | null = null;
@@ -68,10 +78,15 @@ export function startGame(parent: HTMLElement, onGameOver: (r: RunResult) => voi
         books: Number.isFinite(books) ? Math.max(0, Math.round(books)) : 0,
       });
     },
+    onTapHintDone: () => options.onTapHintDone?.(),
   };
 
   game = buildGame(parent);
-  game.scene.add('runner', new RunnerScene(hooks), true);
+  game.scene.add(
+    'runner',
+    new RunnerScene(hooks, { tapHint: options.tapHint }),
+    true,
+  );
 
   const destroy = (): void => {
     if (destroyed) return;

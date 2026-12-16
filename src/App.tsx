@@ -6,7 +6,16 @@ import { HowToScreen } from './ui/HowToScreen';
 import { LandingScreen } from './ui/LandingScreen';
 import { messageFor } from './ui/messages';
 import { RegisterScreen } from './ui/RegisterScreen';
-import { clearSession, loadSession, saveSession, type Session } from './ui/session';
+import {
+  clearSession,
+  loadSession,
+  loadTapHintSeen,
+  loadTutorialSeen,
+  saveSession,
+  saveTapHintSeen,
+  saveTutorialSeen,
+  type Session,
+} from './ui/session';
 
 type Screen = 'landing' | 'register' | 'howto' | 'game' | 'gameover';
 
@@ -14,6 +23,8 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(() => loadSession());
   const [screen, setScreen] = useState<Screen>('landing');
   const [notice, setNotice] = useState<string | null>(null);
+  const [tutorialSeen, setTutorialSeen] = useState(() => loadTutorialSeen());
+  const [tapHintSeen, setTapHintSeen] = useState(() => loadTapHintSeen());
   const [gameKey, setGameKey] = useState(0);
   const [result, setResult] = useState<RunResult | null>(null);
   const [submitState, setSubmitState] = useState<SubmitState>({ phase: 'submitting' });
@@ -101,6 +112,35 @@ export default function App() {
     void sendSubmit(session.token, currentRunId.current, result);
   }, [session, result, sendSubmit]);
 
+  const handleTapHintDone = useCallback(() => {
+    saveTapHintSeen();
+    setTapHintSeen(true);
+  }, []);
+
+  const startFirstRun = useCallback(() => {
+    if (!session) {
+      setNotice(null);
+      setScreen('register');
+      return;
+    }
+    if (!tutorialSeen) {
+      setNotice(null);
+      setScreen('howto');
+      return;
+    }
+    beginGame();
+  }, [session, tutorialSeen, beginGame]);
+
+  const finishTutorial = useCallback(() => {
+    saveTutorialSeen();
+    setTutorialSeen(true);
+    if (session) beginGame();
+    else {
+      setNotice(null);
+      setScreen('register');
+    }
+  }, [session, beginGame]);
+
   if (screen === 'game' && session) {
     return (
       <div className="app app--game">
@@ -110,6 +150,8 @@ export default function App() {
           onGameOver={handleGameOver}
           onTokenInvalid={handleTokenInvalid}
           onBack={() => setScreen('landing')}
+          showTapHint={!tapHintSeen}
+          onTapHintDone={handleTapHintDone}
         />
       </div>
     );
@@ -149,13 +191,7 @@ export default function App() {
     return (
       <div className="app">
         <HowToScreen
-          onStart={() => {
-            if (session) beginGame();
-            else {
-              setNotice(null);
-              setScreen('register');
-            }
-          }}
+          onStart={finishTutorial}
           onBack={() => setScreen('landing')}
         />
       </div>
@@ -167,13 +203,7 @@ export default function App() {
       <LandingScreen
         session={session}
         notice={notice}
-        onStart={() => {
-          if (session) beginGame();
-          else {
-            setNotice(null);
-            setScreen('register');
-          }
-        }}
+        onStart={startFirstRun}
         onHowTo={() => setScreen('howto')}
         onChangePlayer={handleChangePlayer}
       />

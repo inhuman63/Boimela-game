@@ -8,10 +8,23 @@ type Props = {
   onGameOver: (result: RunResult, runId: string) => void;
   onTokenInvalid: () => void;
   onBack: () => void;
+  /** First run: show the "ট্যাপ করো!" hint before the first wall. */
+  showTapHint?: boolean;
+  onTapHintDone?: () => void;
 };
 
-export function GameScreen({ token, onGameOver, onTokenInvalid, onBack }: Props) {
+export function GameScreen({
+  token,
+  onGameOver,
+  onTokenInvalid,
+  onBack,
+  showTapHint = false,
+  onTapHintDone,
+}: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const hintRef = useRef(showTapHint);
+  const hintDoneRef = useRef(onTapHintDone);
+  hintDoneRef.current = onTapHintDone;
   const [phase, setPhase] = useState<'starting' | 'playing' | 'error'>('starting');
   const [errorCode, setErrorCode] = useState<ApiErrorCode>('UNKNOWN');
   const [attempt, setAttempt] = useState(0);
@@ -47,15 +60,22 @@ export function GameScreen({ token, onGameOver, onTokenInvalid, onBack }: Props)
 
       try {
         setPhase('playing');
-        destroy = startGame(parent, (result) => {
-          if (overFired) return;
-          overFired = true;
-          const distance = Number.isFinite(result.distance)
-            ? Math.max(0, Math.round(result.distance))
-            : 0;
-          const books = Number.isFinite(result.books) ? Math.max(0, Math.round(result.books)) : 0;
-          onGameOver({ distance, books }, runId);
-        });
+        destroy = startGame(
+          parent,
+          (result) => {
+            if (overFired) return;
+            overFired = true;
+            const distance = Number.isFinite(result.distance)
+              ? Math.max(0, Math.round(result.distance))
+              : 0;
+            const books = Number.isFinite(result.books) ? Math.max(0, Math.round(result.books)) : 0;
+            onGameOver({ distance, books }, runId);
+          },
+          {
+            tapHint: hintRef.current,
+            onTapHintDone: () => hintDoneRef.current?.(),
+          },
+        );
       } catch {
         if (!cancelled) {
           setErrorCode('UNKNOWN');

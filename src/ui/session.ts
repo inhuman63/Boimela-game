@@ -34,3 +34,40 @@ export function clearSession(): void {
     // ignore
   }
 }
+
+const TUTORIAL_KEY = 'boimela.tutorialSeen.v1';
+const TAP_HINT_KEY = 'boimela.tapHintSeen.v1';
+
+function loadFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveFlag(key: string): void {
+  try {
+    localStorage.setItem(key, '1');
+  } catch {
+    // ignore storage failures (private mode)
+  }
+}
+
+/** Has the player seen the picture tutorial card before a run? */
+export function loadTutorialSeen(): boolean {
+  return loadFlag(TUTORIAL_KEY);
+}
+
+export function saveTutorialSeen(): void {
+  saveFlag(TUTORIAL_KEY);
+}
+
+/** Has the first-run "ট্যাপ করো!" hint already been shown? */
+export function loadTapHintSeen(): boolean {
+  return loadFlag(TAP_HINT_KEY);
+}
+
+export function saveTapHintSeen(): void {
+  saveFlag(TAP_HINT_KEY);
+}

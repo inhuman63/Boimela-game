@@ -344,42 +344,80 @@ input {
   font-weight: 600;
 }
 
-/* ---------- How to play ---------- */
+/* ---------- How to play (picture tutorial card) ---------- */
 
-.howto-list {
+.tutorial-card {
+  padding: 12px;
+}
+
+.tutorial-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-}
-
-.howto-list li {
-  display: flex;
   gap: 10px;
-  align-items: flex-start;
-  font-size: 15px;
-  line-height: 1.65;
 }
 
-.howto-num {
-  flex: 0 0 26px;
-  width: 26px;
-  height: 26px;
-  margin-top: 1px;
-  border-radius: 50%;
-  background: var(--green);
-  color: var(--cream);
-  display: grid;
-  place-items: center;
-  font-size: 13px;
+.tutorial-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border-radius: 14px;
+  background: var(--cream);
+  border: 2px solid var(--line);
+}
+
+.tutorial-pic {
+  flex: 0 0 64px;
+  width: 64px;
+  height: 64px;
+  padding: 5px;
+  object-fit: contain;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 2px solid var(--line);
+}
+
+.tutorial-pic--good {
+  background: #fff7d6;
+  border-color: #e0b64a;
+}
+
+.tutorial-pic--bad {
+  background: var(--red-soft);
+  border-color: var(--red);
+}
+
+.tutorial-pic--ai {
+  background: #e0fbff;
+  border-color: #00a8b8;
+}
+
+.tutorial-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tutorial-title {
+  font-size: 16px;
   font-weight: 800;
+  color: var(--ink);
+  line-height: 1.35;
 }
 
-.event-card p {
-  font-size: 15px;
-  line-height: 1.65;
+.tutorial-plus {
+  color: #9a5b00;
+  white-space: nowrap;
+}
+
+.tutorial-sub {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-soft);
 }
 
 /* ---------- Leaderboard ---------- */

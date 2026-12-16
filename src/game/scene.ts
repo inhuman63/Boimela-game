@@ -97,10 +97,21 @@ interface BookView {
 export interface RunnerSceneHooks {
   /** Called exactly once per run, with whole metres and whole books. */
   onGameOver: (distance: number, books: number) => void;
+  /** Called once when the first-run tap hint has been dismissed. */
+  onTapHintDone?: () => void;
 }
+
+export interface RunnerSceneOptions {
+  /** First run: pause as the first obstacle approaches and show a tap hint. */
+  tapHint?: boolean;
+}
+
+/** Distance (m) before the first obstacle at which the tap hint pauses the run. */
+const HINT_TRIGGER = 3.4;
 
 export class RunnerScene extends Phaser.Scene {
   private readonly hooks: RunnerSceneHooks;
+  private readonly options: RunnerSceneOptions;
 
   /** World x of the runner's centre, metres. */
   private worldX = 0;
@@ -130,6 +141,25 @@ export class RunnerScene extends Phaser.Scene {
   private hudText!: Phaser.GameObjects.Text;
   private pauseOverlay!: Phaser.GameObjects.Container;
   private pauseShade!: Phaser.GameObjects.Rectangle;
+  private hintOverlay!: Phaser.GameObjects.Container;
+  private hintShade!: Phaser.GameObjects.Rectangle;
+  private hintHand!: Phaser.GameObjects.Image;
+
+  /** First-run tutorial hint state. */
+  private tapHintPending = false;
+  private tapHintShown = false;
+  private hintActive = false;
+  private hintNotified = false;
+
+  /** Small first-appearance labels above the first obstacle / book / AI. */
+  private labeledObstacle = false;
+  private labeledBook = false;
+  private obstacleLabel: {
+    text: Phaser.GameObjects.Text;
+    wall?: WallView;
+    bunting?: BuntingView;
+  } | null = null;
+  private bookLabel: { text: Phaser.GameObjects.Text; book: BookView } | null = null;
 
   /** Visible world width in metres (>= MIN_VIEW_W). */
   private viewW = VIEW_W;
@@ -145,9 +175,10 @@ export class RunnerScene extends Phaser.Scene {
     if (document.hidden) this.setPaused(true);
   };
 
-  constructor(hooks: RunnerSceneHooks) {
+  constructor(hooks: RunnerSceneHooks, options: RunnerSceneOptions = {}) {
     super('runner');
     this.hooks = hooks;
+    this.options = options;
   }
 
   preload(): void {
@@ -175,6 +206,14 @@ export class RunnerScene extends Phaser.Scene {
     // A little after the first moment of life: the player gets to see the
     // scene before the first obstacle scrolls in.
     this.planCursor = spawnDelay(this.spawner.rng) * START_SPEED;
+    this.tapHintPending = Boolean(this.options.tapHint);
+    this.tapHintShown = false;
+    this.hintActive = false;
+    this.hintNotified = false;
+    this.labeledObstacle = false;
+    this.labeledBook = false;
+    this.obstacleLabel = null;
+    this.bookLabel = null;
 
     // Static pale backdrop (screen space).
     this.backdropG = this.add.graphics().setDepth(DEPTH.backdrop);
@@ -208,6 +247,7 @@ export class RunnerScene extends Phaser.Scene {
       })
       .setDepth(DEPTH.hudText);
     this.pauseOverlay = this.buildPauseOverlay();
+    this.hintOverlay = this.buildHintOverlay();
 
     this.bindInput();
     this.scale.on(Phaser.Scale.Events.RESIZE, this.onResize);
@@ -257,6 +297,20 @@ export class RunnerScene extends Phaser.Scene {
       }
       this.pauseOverlay.setPosition(this.screenWidth() / 2, this.screenHeight() / 2);
     }
+    if (this.hintOverlay) {
+      if (this.hintShade) {
+        this.hintShade.setSize(this.screenWidth(), this.screenHeight());
+      }
+      this.positionHintOverlay();
+    }
+  }
+
+  /** Keep the hint card above the obstacle area so the upcoming obstacle stays visible. */
+  private positionHintOverlay(): void {
+    const w = this.screenWidth();
+    const h = this.screenHeight();
+    const y = Math.max(160, Math.min(h * 0.28, this.stageY - 11 * this.zoom));
+    this.hintOverlay.setPosition(w / 2, y);
   }
 
   // ------------------------------------------------------------- scrolling
@@ -424,8 +478,16 @@ export class RunnerScene extends Phaser.Scene {
       this.updateVisuals();
       return;
     }
+    if (this.hintActive) {
+      this.accumulator = 0;
+      return;
+    }
     if (this.paused) {
       this.accumulator = 0;
+      return;
+    }
+    // First run: pause just before the first wall and ask for a tap.
+    if (this.tapHintPending && !this.tapHintShown && this.startTapHint()) {
       return;
     }
 
@@ -440,6 +502,59 @@ export class RunnerScene extends Phaser.Scene {
     this.updateCamera();
     this.updateVisuals();
     this.drawHud();
+  }
+
+  /** Pause for the first-run hint when the first obstacle is close ahead. */
+  private startTapHint(): boolean {
+    let nearestX = Number.POSITIVE_INFINITY;
+    let nearestWidth = 0;
+    for (const w of this.walls) {
+      if (w.x + w.width <= this.worldX) continue;
+      if (w.x < nearestX) {
+        nearestX = w.x;
+        nearestWidth = w.width;
+      }
+    }
+    for (const b of this.bunting) {
+      if (b.x + b.width <= this.worldX) continue;
+      if (b.x < nearestX) {
+        nearestX = b.x;
+        nearestWidth = b.width;
+      }
+    }
+    if (!Number.isFinite(nearestX)) return false;
+    const ahead = nearestX - this.worldX;
+    if (ahead > HINT_TRIGGER || ahead < -nearestWidth) return false;
+
+    this.hintActive = true;
+    this.tapHintShown = true;
+    this.accumulator = 0;
+    this.positionHintOverlay();
+    this.hintOverlay.setVisible(true);
+    this.tweens.add({
+      targets: this.hintHand,
+      scale: { from: 1, to: 1.12 },
+      duration: 420,
+      yoyo: true,
+      repeat: 3,
+      ease: 'Sine.easeInOut',
+    });
+    return true;
+  }
+
+  /** The hint tap: hide the hint, resume the run and jump right away. */
+  private dismissHintAndJump(): void {
+    if (!this.hintActive) return;
+    this.hintActive = false;
+    this.accumulator = 0;
+    this.tweens.killTweensOf(this.hintHand);
+    this.hintHand.setScale(1);
+    this.hintOverlay.setVisible(false);
+    if (!this.hintNotified) {
+      this.hintNotified = true;
+      this.hooks.onTapHintDone?.();
+    }
+    tryJump(this.vertical);
   }
 
   /** Where the runner is on screen, in game pixels (for tests). */
@@ -564,6 +679,117 @@ export class RunnerScene extends Phaser.Scene {
     }
 
     this.drawHero();
+    this.updateLabels(left, right);
+  }
+
+  /** First-appearance labels ("বাধা", "বই") floating above the item. */
+  private updateLabels(left: number, right: number): void {
+    if (!this.labeledObstacle) {
+      let wall: WallView | undefined;
+      for (const w of this.walls) {
+        if (w.x + w.width > left && w.x < right) {
+          if (!wall || w.x < wall.x) wall = w;
+        }
+      }
+      let bunting: BuntingView | undefined;
+      for (const b of this.bunting) {
+        if (b.x + b.width > left && b.x < right) {
+          if (!bunting || b.x < bunting.x) bunting = b;
+        }
+      }
+      if (wall && (!bunting || wall.x <= bunting.x)) {
+        this.labeledObstacle = true;
+        this.obstacleLabel = {
+          text: this.makeChip('বাধা', '#8E1B1B', '#FFF4DE'),
+          wall,
+        };
+      } else if (bunting) {
+        this.labeledObstacle = true;
+        this.obstacleLabel = {
+          text: this.makeChip('বাধা', '#8E1B1B', '#FFF4DE'),
+          bunting,
+        };
+      }
+    }
+    if (this.obstacleLabel) {
+      const l = this.obstacleLabel;
+      if (l.wall) {
+        if (l.wall.x + l.wall.width < left - 0.5) {
+          l.text.destroy();
+          this.obstacleLabel = null;
+        } else {
+          this.placeChip(
+            l.text,
+            this.screenX(l.wall.x + l.wall.width / 2),
+            this.screenY(l.wall.top) - 22,
+          );
+        }
+      } else if (l.bunting) {
+        if (l.bunting.x + l.bunting.width < left - 0.5) {
+          l.text.destroy();
+          this.obstacleLabel = null;
+        } else {
+          this.placeChip(
+            l.text,
+            this.screenX(l.bunting.x + l.bunting.width / 2),
+            this.screenY(l.bunting.bottom + BUNTING_THICK) - 22,
+          );
+        }
+      }
+    }
+
+    if (!this.labeledBook) {
+      let first: BookView | undefined;
+      for (const b of this.bookViews) {
+        if (b.taken) continue;
+        if (b.x > left && b.x < right) {
+          if (!first || b.x < first.x) first = b;
+        }
+      }
+      if (first) {
+        this.labeledBook = true;
+        this.bookLabel = {
+          text: this.makeChip('বই', '#6B4300', '#FFE082'),
+          book: first,
+        };
+      }
+    }
+    if (this.bookLabel) {
+      const l = this.bookLabel;
+      if (l.book.taken || l.book.x < left - 1) {
+        l.text.destroy();
+        this.bookLabel = null;
+      } else {
+        this.placeChip(
+          l.text,
+          this.screenX(l.book.x),
+          this.screenY(l.book.y + BOOK.size + 0.55),
+        );
+      }
+    }
+  }
+
+  private makeChip(
+    label: string,
+    background: string,
+    color: string,
+  ): Phaser.GameObjects.Text {
+    return this.add
+      .text(0, 0, label, {
+        fontFamily: FONT,
+        fontSize: '15px',
+        color,
+        backgroundColor: background,
+        padding: { x: 8, y: 4 },
+        fontStyle: 'bold',
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(DEPTH.fx);
+  }
+
+  private placeChip(text: Phaser.GameObjects.Text, x: number, y: number): void {
+    const w = this.screenWidth();
+    text.setPosition(Math.min(w - 34, Math.max(34, x)), Math.max(66, y));
   }
 
   private drawHero(): void {
@@ -664,11 +890,48 @@ export class RunnerScene extends Phaser.Scene {
       .setVisible(false);
   }
 
+  private buildHintOverlay(): Phaser.GameObjects.Container {
+    const w = this.screenWidth();
+    const h = this.screenHeight();
+    const shade = this.add.rectangle(0, 0, w, h, 0x0e2a1a, 0.3).setOrigin(0.5);
+    this.hintShade = shade;
+    const panel = this.add
+      .rectangle(0, -6, 280, 250, 0xfff4de, 1)
+      .setStrokeStyle(3, 0x2e7d32);
+    const hand = this.add.image(0, -54, 'tap_hand').setDisplaySize(112, 112);
+    this.hintHand = hand;
+    const title = this.add
+      .text(0, 38, 'ট্যাপ করো!', {
+        fontFamily: FONT,
+        fontSize: '28px',
+        color: '#1B5E20',
+        fontStyle: 'bold',
+      })
+      .setOrigin(0.5);
+    const sub = this.add
+      .text(0, 76, 'প্রথম বাধা — ট্যাপ করে লাফ দাও', {
+        fontFamily: FONT,
+        fontSize: '14px',
+        color: '#2B221B',
+        align: 'center',
+        wordWrap: { width: 244 },
+      })
+      .setOrigin(0.5);
+    return this.add
+      .container(0, 0, [shade, panel, hand, title, sub])
+      .setDepth(DEPTH.pause + 1)
+      .setVisible(false);
+  }
+
   // ----------------------------------------------------------------- input
 
   private bindInput(): void {
     this.input.on(Phaser.Input.Events.POINTER_DOWN, (p: Phaser.Input.Pointer) => {
       if (this.over) return;
+      if (this.hintActive) {
+        this.dismissHintAndJump();
+        return;
+      }
       if (this.paused) {
         this.setPaused(false);
         return;
@@ -681,10 +944,20 @@ export class RunnerScene extends Phaser.Scene {
     });
     const keys = this.input.keyboard;
     if (keys) {
-      keys.on('keydown-SPACE', () => this.jump());
-      keys.on('keydown-UP', () => this.jump());
-      keys.on('keydown-P', () => this.setPaused(!this.paused));
-      keys.on('keydown-ESC', () => this.setPaused(!this.paused));
+      keys.on('keydown-SPACE', () => {
+        if (this.hintActive) this.dismissHintAndJump();
+        else this.jump();
+      });
+      keys.on('keydown-UP', () => {
+        if (this.hintActive) this.dismissHintAndJump();
+        else this.jump();
+      });
+      keys.on('keydown-P', () => {
+        if (!this.hintActive) this.setPaused(!this.paused);
+      });
+      keys.on('keydown-ESC', () => {
+        if (!this.hintActive) this.setPaused(!this.paused);
+      });
     }
   }
 
@@ -706,7 +979,7 @@ export class RunnerScene extends Phaser.Scene {
   }
 
   private jump(): void {
-    if (this.over || this.paused) return;
+    if (this.over || this.paused || this.hintActive) return;
     // The first tap jumps; a tap in the air jumps again.
     tryJump(this.vertical);
   }
@@ -716,6 +989,10 @@ export class RunnerScene extends Phaser.Scene {
   private gameOver(): void {
     if (this.over) return;
     this.over = true;
+    this.hintActive = false;
+    this.hintOverlay.setVisible(false);
+    this.tweens.killTweensOf(this.hintHand);
+    this.hintHand.setScale(1);
     // Whole metres and whole books; the UI also rounds defensively.
     const distance = Math.max(0, Math.floor(this.worldX));
     const books = Math.max(0, this.books);
@@ -760,6 +1037,8 @@ export class RunnerScene extends Phaser.Scene {
     this.bunting = [];
     this.bookViews = [];
     this.bgStrip = [];
+    this.obstacleLabel = null;
+    this.bookLabel = null;
   }
 }
 

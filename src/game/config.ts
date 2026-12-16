@@ -78,8 +78,8 @@ export const BOOK = {
 
 export const SPAWN = {
   /** Gap (seconds) between waves, slowly tightening with progress. */
-  gapMin: 0.85,
-  gapMax: 1.3,
+  gapMin: 0.9,
+  gapMax: 1.4,
   /** Horizontal room the planner may use for one wave, in seconds of travel. */
   room: 2.2,
   /** First wave appears after this many seconds. */

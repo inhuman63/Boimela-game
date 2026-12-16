@@ -55,18 +55,14 @@ const HW = PLAYER.w / 2;
  * (minus a hair of side crop); a tablet in portrait sees further ahead.
  */
 const MIN_VIEW_W = 12.5;
-/** Metres per village tile (about one screen wide). */
+/** World metres per village tile (one tile wide). */
 const VILLAGE_PERIOD = 11;
-/** World metres between quantisation blocks (see drawEntities). */
-const BLOCK = 64;
 
 interface WallView {
   x: number;
   width: number;
   top: number;
   g: Phaser.GameObjects.Graphics;
-  /** World block the graphic is currently drawn for. */
-  block: number;
 }
 
 interface BuntingView {
@@ -75,7 +71,6 @@ interface BuntingView {
   bottom: number;
   spans: number;
   g: Phaser.GameObjects.Graphics;
-  block: number;
 }
 
 interface BookView {
@@ -83,7 +78,6 @@ interface BookView {
   y: number;
   g: Phaser.GameObjects.Graphics;
   taken: boolean;
-  block: number;
 }
 
 interface Layer {
@@ -105,13 +99,10 @@ const SCENERY: ReadonlyArray<(g: Phaser.GameObjects.Graphics, ox: number, gy: nu
 export interface RunnerSceneHooks {
   /** Called exactly once per run, with whole metres and whole books. */
   onGameOver: (distance: number, books: number) => void;
-  /** Size of the host element in CSS pixels (where Scale.FIT renders). */
-  parentSize: { width: number; height: number };
 }
 
 export class RunnerScene extends Phaser.Scene {
   private readonly hooks: RunnerSceneHooks;
-  private readonly parentSize: { width: number; height: number };
 
   /** World x of the runner's centre, metres. */
   private worldX = 0;
@@ -142,6 +133,7 @@ export class RunnerScene extends Phaser.Scene {
   private hud!: Phaser.GameObjects.Graphics;
   private hudText!: Phaser.GameObjects.Text;
   private pauseOverlay!: Phaser.GameObjects.Container;
+  private pauseShade!: Phaser.GameObjects.Rectangle;
 
   /** Visible world width in metres (>= MIN_VIEW_W). */
   private viewW = VIEW_W;
@@ -164,7 +156,6 @@ export class RunnerScene extends Phaser.Scene {
   constructor(hooks: RunnerSceneHooks) {
     super('runner');
     this.hooks = hooks;
-    this.parentSize = hooks.parentSize;
   }
 
   create(): void {
@@ -257,7 +248,12 @@ export class RunnerScene extends Phaser.Scene {
 
     this.updateCamera();
     this.drawHud();
-    this.pauseOverlay.setPosition(this.screenWidth() / 2, this.screenHeight() / 2);
+    if (this.pauseOverlay) {
+      if (this.pauseShade) {
+        this.pauseShade.setSize(this.screenWidth(), this.screenHeight());
+      }
+      this.pauseOverlay.setPosition(this.screenWidth() / 2, this.screenHeight() / 2);
+    }
   }
 
   // ------------------------------------------------------------- scrolling
@@ -282,7 +278,7 @@ export class RunnerScene extends Phaser.Scene {
     for (const draw of SCENERY) draw(layer.g, 0, GROUND_Y);
     layer.key = base;
     this.pools.set(base, layer);
-    layer.g.setX(base - this.worldX);
+    layer.g.setX(base);
     layer.g.setVisible(true);
   }
 
@@ -296,12 +292,10 @@ export class RunnerScene extends Phaser.Scene {
       this.backdropKey = backdropKey;
       drawBackdrop(this.backdrop, GROUND_Y, left, this.viewW);
     }
-    // Scenery is drawn once per tile and then *moved*, not redrawn: in a
-    // scaled container the scale applies to the geometry but not to where a
-    // child is placed, so tiles are positioned with plain screen-space x.
+    // Scenery is drawn once per tile and then moved to its world x.
     for (const layer of this.layers) {
       if (layer.key === undefined) continue;
-      layer.g.setX(layer.key - this.worldX);
+      layer.g.setX(layer.key);
     }
     const first = Math.floor(left / this.layerPeriod) - 1;
     const last = Math.floor(right / this.layerPeriod) + 1;
@@ -340,14 +334,22 @@ export class RunnerScene extends Phaser.Scene {
     while (this.planCursor < horizon && guard++ < 16) {
       const startAhead = Math.max(0, this.planCursor - this.worldX);
       if (this.worldX + startAhead > rightEdge) break;
-      const wave = planWave(this.spawner, startAhead, SPAWN.room * speed, speed);
+      // The runner speeds up while approaching, so prove the wave clearable
+      // at the highest speed it could have on arrival (with a small buffer).
+      const arrivalTime = this.runTime + startAhead / START_SPEED;
+      const planSpeed = Math.min(
+        MAX_SPEED,
+        START_SPEED + SPEED_RAMP * arrivalTime + 1.5,
+      );
+      const wave = planWave(this.spawner, startAhead, SPAWN.room * planSpeed, planSpeed);
       if (!wave) {
         // Nothing provably fair fitted: leave a gap and try again further on.
         this.planCursor += 2.5;
         continue;
       }
       this.instantiate(wave);
-      this.planCursor = this.worldX + wave.extent + waveGap(this.spawner.rng, this.spawner.waves) * speed;
+      this.planCursor =
+        this.worldX + wave.extent + waveGap(this.spawner.rng, this.spawner.waves) * planSpeed;
     }
   }
 
@@ -360,16 +362,19 @@ export class RunnerScene extends Phaser.Scene {
 
   private instantiate(wave: Wave): void {
     for (const w of wave.walls) {
-      this.walls.push({ x: this.worldX + w.x, width: w.width, top: w.top, g: this.newItem(2), block: -1 });
+      const g = this.newItem(2);
+      drawWall(g, 0, w.width, w.top);
+      this.walls.push({ x: this.worldX + w.x, width: w.width, top: w.top, g });
     }
     for (const b of wave.bunting) {
+      const g = this.newItem(3);
+      drawBunting(g, 0, b.width, b.bottom, b.spans);
       this.bunting.push({
         x: this.worldX + b.x,
         width: b.width,
         bottom: b.bottom,
         spans: b.spans,
-        g: this.newItem(3),
-        block: -1,
+        g,
       });
     }
     for (const b of wave.books) {
@@ -378,14 +383,20 @@ export class RunnerScene extends Phaser.Scene {
       // spacing only ever grows for a real player (who is slower than that).
       if ((x - this.lastBookX) / MAX_SPEED < BOOK.minGap + BOOK.gapBuffer) continue;
       this.lastBookX = x;
-      this.bookViews.push({ x, y: b.y, g: this.newItem(4), taken: false, block: -1 });
+      const g = this.newItem(4);
+      drawBook(g, 0, b.y, BOOK.size);
+      this.bookViews.push({ x, y: b.y, g, taken: false });
     }
+    // Keep the runner drawn in front of the obstacles and books.
+    if (this.runner) this.worldRoot.bringToTop(this.runner);
   }
 
   // ------------------------------------------------------------- collision
 
   private collide(): void {
-    const feet = this.vertical.y - PLAYER.h;
+    // `vertical.y` is the feet height above the ground, matching solver.hits.
+    const feet = this.vertical.y;
+    const head = feet + PLAYER.h;
     for (const w of this.walls) {
       const overlap = Math.abs(w.x + w.width / 2 - this.worldX) < w.width / 2 + HW;
       // The feet must be above the wall top (a hair of forgiveness).
@@ -397,7 +408,7 @@ export class RunnerScene extends Phaser.Scene {
     for (const b of this.bunting) {
       const overlap = this.worldX + HW > b.x && this.worldX - HW < b.x + b.width;
       // The head must stay below the bunting's underside.
-      if (overlap && this.vertical.y > b.bottom - FOOT_OFFSET) {
+      if (overlap && head > b.bottom) {
         this.gameOver();
         return;
       }
@@ -405,9 +416,8 @@ export class RunnerScene extends Phaser.Scene {
     for (const book of this.bookViews) {
       if (book.taken) continue;
       const half = (BOOK.size * BOOK.hitFrac) / 2;
-      const dy = this.vertical.y - PLAYER.h;
       const overlapX = Math.abs(book.x - this.worldX) < half + HW;
-      const overlapY = dy < book.y + half * 2 && this.vertical.y > book.y;
+      const overlapY = feet < book.y + BOOK.size && head > book.y;
       if (overlapX && overlapY) {
         book.taken = true;
         this.books += 1;
@@ -418,13 +428,12 @@ export class RunnerScene extends Phaser.Scene {
   }
 
   private pop(x: number, y: number): void {
-    // Drawn at the origin and positioned, for the same reason as the entities.
     const ring = this.newItem(5);
     ring.lineStyle(0.06, COLORS.red, 1);
     ring.strokeCircle(0, 0, 0.26);
     ring.fillStyle(COLORS.cream, 0.85);
     ring.fillCircle(0, 0, 0.17);
-    ring.setPosition(x - this.worldX, y);
+    ring.setPosition(x, y);
     this.tweens.add({
       targets: ring,
       alpha: 0,
@@ -464,11 +473,11 @@ export class RunnerScene extends Phaser.Scene {
     this.drawHud();
   }
 
-  /** Where the runner is on screen, in canvas pixels (for tests). */
+  /** Where the runner is on screen, in game pixels (for tests). */
   position(): { x: number; y: number; over: boolean } {
     return {
       x: (this.worldX - this.cameraLeft()) * this.zoom,
-      y: this.stageY - (this.vertical.y - PLAYER.h + FOOT_OFFSET) * this.zoom,
+      y: this.stageY - (this.vertical.y + FOOT_OFFSET) * this.zoom,
       over: this.over,
     };
   }
@@ -476,17 +485,13 @@ export class RunnerScene extends Phaser.Scene {
   private fixedStep(dt: number): void {
     this.runTime += dt;
     const speed = this.speed();
-    // The runner advances by the distance travelled in the air of this step
-    // plus the unused share of the step it spent on the ground after
-    // touching down. Charging exactly that share makes the jump distance
-    // independent of the frame rate (stepVertical carries the remainder).
-    stepVertical(this.vertical, dt, speed);
-    const v = this.vertical;
-    this.worldX += speed * (v.phase === 'ground' ? v.carry : dt);
-
-
     this.maybePlan();
+    // Match solver.simulate: test the collision at the current position and
+    // height, then advance vertical motion and world distance by one step.
     this.collide();
+    if (this.over) return;
+    if (stepVertical(this.vertical, dt, speed)) this.lastLandAt = this.runTime;
+    this.worldX += speed * dt;
     this.despawn();
   }
 
@@ -519,61 +524,32 @@ export class RunnerScene extends Phaser.Scene {
   // ------------------------------------------------------------------ art
 
   private drawEntities(): void {
-    // Full-resolution geometry is expensive in a scaled container on a phone,
-    // so each entity is drawn once into a small graphic and then simply
-    // moved: it is redrawn only when it crosses into a new "block" of world
-    // space (blocks are BLOCK metres apart and fade 0.5 m before an edge is
-    // reached, so no redraw or step is ever visible). Relative positions
-    // inside an entity are unaffected by that quantisation.
     const left = this.cameraLeft();
     const right = left + this.viewW;
-    const block = Math.floor(this.worldX / BLOCK);
-    // Drawn block B is all that is needed; until the runner is within 0.5 m of
-    // its edge, move the graphic so it sits exactly on the entity.
-    const drift = this.worldX - block * BLOCK;
-    const useBlock = drift > BLOCK - 0.5 ? block + 1 : block;
-    const shift = (block - useBlock) * BLOCK;
 
     for (const w of this.walls) {
       const visible = w.x > left - w.width - 1 && w.x < right;
       w.g.setVisible(visible);
-      if (!visible) continue;
-      if (w.block !== useBlock) {
-        drawWall(w.g, 0, w.width, w.top);
-        w.block = useBlock;
-      }
-      w.g.setX(w.x - this.worldX + shift);
+      if (visible) w.g.setX(w.x);
     }
     for (const b of this.bunting) {
       const visible = b.x > left - b.width - 1 && b.x < right;
       b.g.setVisible(visible);
-      if (!visible) continue;
-      if (b.block !== useBlock) {
-        drawBunting(b.g, 0, b.width, b.bottom, b.spans);
-        b.block = useBlock;
-      }
-      b.g.setX(b.x - this.worldX + shift);
+      if (visible) b.g.setX(b.x);
     }
     for (const book of this.bookViews) {
       const visible = !book.taken && book.x > left - 1 && book.x < right;
       book.g.setVisible(visible);
-      if (!visible) continue;
-      if (book.block !== useBlock) {
-        drawBook(book.g, 0, book.y, BOOK.size);
-        book.block = useBlock;
-      }
-      book.g.setX(book.x - this.worldX + shift);
+      if (visible) book.g.setX(book.x);
     }
   }
 
   private drawRunnerSprite(): void {
-    // The graphic is positioned and the sprite drawn around the origin; the
-    // buffer is cleared here (the art draws in whatever order it likes).
     this.runner.clear();
     this.runner.setX(this.worldX);
     drawRunner(this.runner, {
       x: 0,
-      feet: Math.max(-0.32, this.vertical.y - PLAYER.h + FOOT_OFFSET),
+      feet: Math.max(-0.06, this.vertical.y + FOOT_OFFSET),
       runPhase: this.worldX * 1.15,
       airborne: this.vertical.phase !== 'ground',
       falling: this.vertical.phase === 'fall',
@@ -627,6 +603,7 @@ export class RunnerScene extends Phaser.Scene {
     const w = this.screenWidth();
     const h = this.screenHeight();
     const shade = this.add.rectangle(0, 0, w, h, 0x1b5e20, 0.62).setOrigin(0.5);
+    this.pauseShade = shade;
     const panel = this.add.rectangle(0, 0, 280, 168, 0xfff4de, 1).setStrokeStyle(3, 0xc62828);
     const title = this.add
       .text(0, -46, 'বিরতি', { fontFamily: font, fontSize: '26px', color: '#1B5E20', fontStyle: 'bold' })
@@ -644,11 +621,8 @@ export class RunnerScene extends Phaser.Scene {
     const resumeText = this.add
       .text(0, 46, 'চালিয়ে যান ▶', { fontFamily: font, fontSize: '18px', color: '#FFF4DE', fontStyle: 'bold' })
       .setOrigin(0.5);
-    resume.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
-      // The scene-level tap handler also resumes; make sure the overlay's
-      // button does not *also* start a jump.
-      this.setPaused(false);
-    });
+    void resume;
+    void resumeText;
     return this.add
       .container(0, 0, [shade, panel, title, hint, resume, resumeText])
       .setDepth(60)
@@ -687,19 +661,13 @@ export class RunnerScene extends Phaser.Scene {
     return p.x > right - 56 && p.x < w && p.y > 0 && p.y < 56;
   }
 
-  /** The real screen size in CSS pixels (the canvas is scaled to fit). */
+  /** Game canvas size in base pixels (Scale.FIT scales the whole canvas). */
   private screenWidth(): number {
-    // Phaser's own displayScale is computed before its canvas bounds are
-    // refreshed (so it lags by one resize); read the canvas directly.
-    const canvas = this.game.canvas;
-    const css = canvas && canvas.getBoundingClientRect().width > 0 ? canvas.getBoundingClientRect().width : 0;
-    return css > 0 ? css : Math.max(1, this.parentSize.width);
+    return Math.max(1, this.scale.width);
   }
 
   private screenHeight(): number {
-    const canvas = this.game.canvas;
-    const css = canvas && canvas.getBoundingClientRect().height > 0 ? canvas.getBoundingClientRect().height : 0;
-    return css > 0 ? css : Math.max(1, this.parentSize.height);
+    return Math.max(1, this.scale.height);
   }
 
   private jump(): void {

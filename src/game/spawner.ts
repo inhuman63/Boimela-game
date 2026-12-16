@@ -107,6 +107,7 @@ export function waveBoxes(wave: Wave): Box[] {
       bottom: b.bottom,
     });
   }
+  out.sort((a, b) => a.gap - b.gap);
   return out;
 }
 
@@ -125,8 +126,8 @@ export function isClearable(wave: Wave, speed: number, dt = 1 / 240): boolean {
  */
 export function waveGap(rng: Rng, waves: number): number {
   const ramp = Math.min(1, waves / 30);
-  const lo = SPAWN.gapMin - 0.2 * ramp;
-  const hi = SPAWN.gapMax - 0.3 * ramp;
+  const lo = SPAWN.gapMin - 0.1 * ramp;
+  const hi = SPAWN.gapMax - 0.2 * ramp;
   return rng.range(lo, hi);
 }
 
@@ -177,7 +178,6 @@ export function planWave(
       const w = planWall(rng, progress);
       if (cursor + w.width > horizonEnd) return null;
       wave.walls.push({ x: cursor, top: w.top, width: w.width });
-      if (rng.chance(BOOK.chance)) wave.books.push({ x: cursor + w.width * 0.5, y: rng.range(BOOK.minY, BOOK.maxY) });
       cursor += w.width + speed * rng.range(0.35, 0.55);
     }
     // A second wall must read as a pair, not as two separate jumps in quick
@@ -189,9 +189,17 @@ export function planWave(
       const gap = rng.range(0.15, 0.45);
       let second = planWall(rng, progress);
       second = { top: Math.min(second.top, first.top + 0.25), width: Math.min(second.width, 0.9) };
-      wave.walls[1] = { x: first.x + first.width + gap, top: second.top, width: second.width };
-      cursor = first.x + first.width + gap + second.width;
-      if (cursor > horizonEnd) return null;
+      const secondX = first.x + first.width + gap;
+      if (secondX + second.width > horizonEnd) return null;
+      wave.walls[1] = { x: secondX, top: second.top, width: second.width };
+      // Keep a trailing gap after the last wall, like a single wall wave.
+      cursor = secondX + second.width + speed * rng.range(0.35, 0.55);
+    }
+    // Books sit over each wall (the caller filters the 2 s spacing rule).
+    for (const w of wave.walls) {
+      if (rng.chance(BOOK.chance)) {
+        wave.books.push({ x: w.x + w.width * 0.5, y: rng.range(BOOK.minY, BOOK.maxY) });
+      }
     }
   }
   if (kind === 'bunting' || kind === 'pair') {

@@ -120,10 +120,8 @@ check('speed is capped at MAX_SPEED', speedAt(1e7) === MAX_SPEED && speedAt(0) =
 //
 // The scene never integrates the jump with the raw frame delta: it steps a
 // fixed 120 Hz accumulator (60 fps -> 2 steps, 144 fps -> 1 step + leftover)
-// and charges the runner for the airborne time plus the exact share of a step
-// it spent on the ground (stepVertical carries the unused remainder).
-// What must hold is that the jump's *length in the world* stays within 2 cm
-// between 30 and 240 fps.
+// and advances the world by exactly speed * (1/120) per fixed step. The
+// number of fixed steps in the air must not depend on the frame rate.
 {
   const step = 1 / 120;
   const distances: Array<[string, number]> = [];
@@ -132,18 +130,16 @@ check('speed is capped at MAX_SPEED', speedAt(1e7) === MAX_SPEED && speedAt(0) =
     launch(s, 0, false);
     let acc = 0;
     let frames = 0;
-    let airSteps = 0;
+    let steps = 0;
     let apex = 0;
     let landed = false;
-    let since = 0;
     // Mirrors Scene.fixedStep.
     while (!landed && frames < 600) {
       acc += frame;
       while (acc >= step) {
         const landedNow = stepVertical(s, step, START_SPEED);
         acc = Math.max(0, acc - step);
-        if (s.phase !== 'ground') airSteps += 1;
-        else since += s.carry; // share of the step spent on the ground
+        steps += 1;
         apex = Math.max(apex, s.y);
         if (landedNow) {
           landed = true;
@@ -154,7 +150,7 @@ check('speed is capped at MAX_SPEED', speedAt(1e7) === MAX_SPEED && speedAt(0) =
     }
     distances.push([
       `${Math.round(1 / frame)}fps`,
-      Number(((airSteps * step + since) * START_SPEED).toFixed(2)),
+      Number((steps * step * START_SPEED).toFixed(2)),
     ]);
     if (Math.abs(apex - PLAYER.jumpH) > 1e-6) console.error(`  apex at ${Math.round(1 / frame)}fps was ${apex}`);
   }

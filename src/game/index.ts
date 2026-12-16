@@ -17,24 +17,25 @@ import { RunnerScene } from './scene';
 
 export type RunResult = { distance: number; books: number };
 
+/** Portrait base resolution (9:16), scaled to fit the host with Scale.FIT. */
+const BASE_W = 360;
+const BASE_H = Math.round((BASE_W * VIEW_H) / VIEW_W);
+
 /** Imperative Phaser bootstrap, so a restart builds a clean game. */
 function buildGame(parent: HTMLElement): Phaser.Game {
-  const parentWidth = Math.max(1, parent.clientWidth);
-  const parentHeight = Math.max(1, parent.clientHeight);
-
   return new Phaser.Game({
     type: Phaser.AUTO,
     parent,
-    width: parentWidth,
-    height: parentHeight,
+    width: BASE_W,
+    height: BASE_H,
     backgroundColor: `#${COLORS.sky.toString(16).padStart(6, '0')}`,
     input: { activePointers: 2 },
     scale: {
       mode: Phaser.Scale.FIT,
       autoCenter: Phaser.Scale.CENTER_BOTH,
       parent,
-      width: VIEW_W * 64,
-      height: VIEW_H * 64,
+      width: BASE_W,
+      height: BASE_H,
       zoom: Phaser.Scale.NONE,
       autoRound: false,
     },
@@ -57,13 +58,6 @@ export function startGame(parent: HTMLElement, onGameOver: (r: RunResult) => voi
   let destroyed = false;
   let game: Phaser.Game | null = null;
 
-  // Size of the real (CSS) area the game fills: Scale.FIT renders into a
-  // canvas of its own size, so screen-space UI is laid out in these pixels.
-  const parentSize = {
-    width: Math.max(1, parent.clientWidth),
-    height: Math.max(1, parent.clientHeight),
-  };
-
   const hooks = {
     onGameOver: (distance: number, books: number) => {
       // Exactly once, and always whole numbers.
@@ -77,7 +71,7 @@ export function startGame(parent: HTMLElement, onGameOver: (r: RunResult) => voi
   };
 
   game = buildGame(parent);
-  game.scene.add('runner', new RunnerScene({ ...hooks, parentSize }), true);
+  game.scene.add('runner', new RunnerScene(hooks), true);
 
   const destroy = (): void => {
     if (destroyed) return;

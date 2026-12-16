@@ -21,12 +21,13 @@ import { CAM, COLORS, PLAYER, VIEW_W } from './config';
  */
 export function drawBackdrop(g: Phaser.GameObjects.Graphics, _groundY: number, left: number, width: number): void {
   g.clear();
-  const TOP = CAM.skyHeight + 1; // a metre of sky above the top of the frame
+  // World y is up: ground is y = 0, sky is positive y, soil is negative y.
+  const TOP = CAM.skyHeight + 1;
   const w = Math.max(width, VIEW_W) + 4;
   const x0 = left - 2;
   // Cream sky with a warm band just above the horizon.
   g.fillStyle(COLORS.sky, 1);
-  g.fillRect(x0, -TOP, w, TOP + 1);
+  g.fillRect(x0, 0, w, TOP);
   g.fillStyle(COLORS.skyBand, 0.6);
   g.fillRect(x0, 1.5, w, CAM.skyHeight - 1.5);
 
@@ -37,23 +38,23 @@ export function drawBackdrop(g: Phaser.GameObjects.Graphics, _groundY: number, l
   g.fillStyle(COLORS.sun, 0.9);
   g.fillCircle(x0 + w * 0.7, sunY, 0.95);
 
-  // Far and near hills repeating along the visible span.
+  // Far and near hills repeating along the visible span (rising from ground).
   const repeat = 9.6;
   const first = Math.floor(x0 / repeat) - 1;
   const last = Math.ceil((x0 + w) / repeat) + 1;
   g.fillStyle(COLORS.hillFar, 1);
   for (let i = first; i <= last; i++) {
-    g.fillEllipse(i * repeat + 2, -1.4, 9.4, 4.2);
-    g.fillEllipse(i * repeat + 6.6, -1.4, 6.2, 3.0);
+    g.fillEllipse(i * repeat + 2, 0.8, 9.4, 4.2);
+    g.fillEllipse(i * repeat + 6.6, 0.8, 6.2, 3.0);
   }
   g.fillStyle(COLORS.hillNear, 1);
   for (let i = first; i <= last; i++) {
-    g.fillEllipse(i * repeat + 5, -1.1, 10.4, 3.4);
+    g.fillEllipse(i * repeat + 5, 0.6, 10.4, 3.4);
   }
 
   // Soil below the ground surface, with pebbles.
   g.fillStyle(COLORS.soil, 1);
-  g.fillRect(x0, 0, w, CAM.groundAboveBottom + 0.5);
+  g.fillRect(x0, -(CAM.groundAboveBottom + 0.5), w, CAM.groundAboveBottom + 0.5);
   g.fillStyle(COLORS.soilDark, 1);
   const pebbles = Math.floor(w / 1.3);
   for (let i = 0; i < pebbles; i++) {
@@ -61,9 +62,9 @@ export function drawBackdrop(g: Phaser.GameObjects.Graphics, _groundY: number, l
   }
   // Grass edge on top of the soil.
   g.fillStyle(COLORS.grass, 1);
-  g.fillRect(x0, -0.34, w, 0.34);
+  g.fillRect(x0, 0, w, 0.34);
   g.fillStyle(COLORS.grassDark, 1);
-  g.fillRect(x0, -0.06, w, 0.06);
+  g.fillRect(x0, 0, w, 0.06);
 }
 
 // ---------------------------------------------------------------------------
@@ -76,6 +77,7 @@ export function drawBackdrop(g: Phaser.GameObjects.Graphics, _groundY: number, l
  */
 export function drawFarTile(g: Phaser.GameObjects.Graphics, ox: number, gy: number): void {
   // Two groups per tile, offset so the pattern reads as a village.
+  const base = gy;
   const trees = [
     [0.6, 3.0],
     [3.4, 3.8],
@@ -83,13 +85,12 @@ export function drawFarTile(g: Phaser.GameObjects.Graphics, ox: number, gy: numb
     [9.5, 3.5],
   ] as const;
   for (const [x, h] of trees) {
-    const base = gy - 0.4;
     g.fillStyle(COLORS.trunk, 1);
-    g.fillRect(ox + x - 0.12, base - h * 0.4, 0.24, h * 0.4);
+    g.fillRect(ox + x - 0.12, base, 0.24, h * 0.4);
     g.fillStyle(COLORS.leafDark, 1);
-    g.fillCircle(ox + x, base - h * 0.62, h * 0.4);
+    g.fillCircle(ox + x, base + h * 0.62, h * 0.4);
     g.fillStyle(COLORS.leaf, 1);
-    g.fillCircle(ox + x - h * 0.12, base - h * 0.78, h * 0.26);
+    g.fillCircle(ox + x - h * 0.12, base + h * 0.78, h * 0.26);
   }
   const roofs = [
     [2.0, 1.9],
@@ -97,94 +98,88 @@ export function drawFarTile(g: Phaser.GameObjects.Graphics, ox: number, gy: numb
     [8.7, 2.0],
   ] as const;
   for (const [x, h] of roofs) {
-    const base = gy - 0.4;
     g.fillStyle(COLORS.creamDark, 1);
-    g.fillRect(ox + x - 0.95, base - h, 1.9, h);
+    g.fillRect(ox + x - 0.95, base, 1.9, h);
     g.fillStyle(COLORS.red, 0.9);
-    g.fillTriangle(ox + x - 1.15, base - h, ox + x + 1.15, base - h, ox + x, base - h - 0.8);
+    g.fillTriangle(ox + x - 1.15, base + h, ox + x + 1.15, base + h, ox + x, base + h + 0.8);
     g.fillStyle(COLORS.ink, 0.55);
-    g.fillRect(ox + x - 0.22, base - h * 0.6, 0.44, h * 0.6);
+    g.fillRect(ox + x - 0.22, base, 0.44, h * 0.6);
   }
 }
 
 /** Near scenery: green shanties, ponds, bushes. */
 export function drawNearTile(g: Phaser.GameObjects.Graphics, ox: number, gy: number): void {
-  const PERIOD = 11;
-  // The tile is drawn twice, half a period apart: the pattern repeats every
-  // half tile, so the seam (and any missing piece of a shanty) never shows
-  // enough to notice while the ground scrolls past.
-  for (const base of [0, PERIOD / 2]) {
-    drawShanties(g, ox + base, gy);
-  }
+  // One village per 11 m tile; the tile origin is the tile's world x.
+  drawShanties(g, ox, gy);
 }
 
 function drawShanties(g: Phaser.GameObjects.Graphics, ox: number, gy: number): void {
+  const b1 = gy;
   // Shanty 1: a green hut with a red tin roof.
   const s1 = ox + 0.7;
-  const b1 = gy - 0.2;
   g.fillStyle(COLORS.greenDark, 1);
-  g.fillRect(s1, b1 - 1.9, 2.6, 1.9);
+  g.fillRect(s1, b1, 2.6, 1.9);
   g.fillStyle(COLORS.green, 1);
-  g.fillRect(s1 + 0.2, b1 - 1.74, 2.2, 1.6);
+  g.fillRect(s1 + 0.2, b1 + 0.16, 2.2, 1.6);
   g.fillStyle(COLORS.red, 1);
-  g.fillTriangle(s1 - 0.28, b1 - 1.9, s1 + 2.88, b1 - 1.9, s1 + 1.3, b1 - 3.2);
+  g.fillTriangle(s1 - 0.28, b1 + 1.9, s1 + 2.88, b1 + 1.9, s1 + 1.3, b1 + 3.1);
   g.fillStyle(COLORS.redDark, 1);
-  g.fillRect(s1 - 0.28, b1 - 1.98, 3.16, 0.14);
+  g.fillRect(s1 - 0.28, b1 + 1.82, 3.16, 0.14);
   g.fillStyle(COLORS.cream, 1);
-  g.fillRect(s1 + 1.02, b1 - 1.2, 0.62, 0.86);
+  g.fillRect(s1 + 1.02, b1 + 0.2, 0.62, 0.86);
   g.fillStyle(COLORS.ink, 0.35);
-  g.fillRect(s1 + 1.12, b1 - 1.08, 0.42, 0.62);
+  g.fillRect(s1 + 1.12, b1 + 0.32, 0.42, 0.62);
 
   // Pond with a boat.
   const px = ox + 5.1;
   g.fillStyle(COLORS.water, 0.85);
-  g.fillEllipse(px, b1, 3.4, 0.9);
+  g.fillEllipse(px, b1 + 0.1, 3.4, 0.5);
   g.fillStyle(COLORS.water, 0.5);
-  g.fillEllipse(px + 0.35, b1 + 0.12, 2.2, 0.42);
+  g.fillEllipse(px + 0.35, b1 + 0.18, 2.2, 0.3);
   g.fillStyle(COLORS.trunk, 1);
-  g.fillRect(px - 0.6, b1 - 0.36, 1.2, 0.1);
+  g.fillRect(px - 0.6, b1 + 0.25, 1.2, 0.1);
   g.fillStyle(COLORS.cream, 1);
-  g.fillTriangle(px - 0.5, b1 - 0.4, px + 0.5, b1 - 0.4, px - 0.03, b1 - 1.05);
+  g.fillTriangle(px - 0.5, b1 + 0.35, px + 0.5, b1 + 0.35, px - 0.03, b1 + 1.0);
 
   // Shanty 2: a cream hut with a red roof.
   const s2 = ox + 8.0;
   g.fillStyle(COLORS.creamDark, 1);
-  g.fillRect(s2, b1 - 1.65, 1.8, 1.65);
+  g.fillRect(s2, b1, 1.8, 1.65);
   g.fillStyle(COLORS.red, 1);
-  g.fillRect(s2 - 0.22, b1 - 1.9, 2.24, 0.36);
+  g.fillRect(s2 - 0.22, b1 + 1.65, 2.24, 0.36);
   g.fillStyle(COLORS.ink, 0.45);
-  g.fillRect(s2 + 0.62, b1 - 1.0, 0.56, 1.0);
+  g.fillRect(s2 + 0.62, b1, 0.56, 1.0);
   g.fillStyle(COLORS.cream, 1);
-  g.fillRect(s2 + 0.72, b1 - 0.88, 0.36, 0.5);
+  g.fillRect(s2 + 0.72, b1 + 0.12, 0.36, 0.5);
 
   // Bushes and a lamp post.
   g.fillStyle(COLORS.leafDark, 1);
-  g.fillCircle(ox + 6.7, b1 - 0.22, 0.5);
-  g.fillCircle(ox + 7.3, b1 - 0.34, 0.42);
+  g.fillCircle(ox + 6.7, b1 + 0.22, 0.5);
+  g.fillCircle(ox + 7.3, b1 + 0.34, 0.42);
   g.fillStyle(COLORS.leaf, 1);
-  g.fillCircle(ox + 6.92, b1 - 0.46, 0.36);
+  g.fillCircle(ox + 6.92, b1 + 0.46, 0.36);
   g.fillStyle(COLORS.trunk, 1);
-  g.fillRect(ox + 3.95, b1 - 2.6, 0.12, 2.6);
+  g.fillRect(ox + 3.95, b1, 0.12, 2.6);
   g.fillStyle(COLORS.sun, 0.95);
-  g.fillCircle(ox + 4.01, b1 - 2.72, 0.2);
+  g.fillCircle(ox + 4.01, b1 + 2.72, 0.2);
 }
 
 /** Grass tufts, small flowers and stripes that make the speed readable. */
 export function drawDetailTile(g: Phaser.GameObjects.Graphics, ox: number, gy: number): void {
-  const top = gy - 0.34;
+  const top = gy + 0.34;
   const STRIDE = 1.6;
   // Drawn at every stride, so the tiles line up seamlessly.
   for (let x = ox; x < ox + 11; x += STRIDE) {
     g.fillStyle(COLORS.grassDark, 1);
-    g.fillTriangle(x + 0.3, top, x + 0.46, top, x + 0.38, top - 0.34);
-    g.fillTriangle(x + 0.52, top, x + 0.72, top, x + 0.78, top - 0.26);
+    g.fillTriangle(x + 0.3, top, x + 0.46, top, x + 0.38, top + 0.34);
+    g.fillTriangle(x + 0.52, top, x + 0.72, top, x + 0.78, top + 0.26);
     g.fillStyle(COLORS.grassLight, 1);
-    g.fillTriangle(x + 0.86, top, x + 0.98, top, x + 0.94, top - 0.2);
+    g.fillTriangle(x + 0.86, top, x + 0.98, top, x + 0.94, top + 0.2);
     // A red flower and a cream one.
     g.fillStyle(COLORS.red, 0.95);
-    g.fillCircle(x + 0.62, top - 0.22, 0.07);
+    g.fillCircle(x + 0.62, top + 0.22, 0.07);
     g.fillStyle(COLORS.sun, 0.95);
-    g.fillCircle(x + 1.2, top - 0.16, 0.06);
+    g.fillCircle(x + 1.2, top + 0.16, 0.06);
   }
 }
 
@@ -343,24 +338,24 @@ export function drawBunting(
     for (let i = 1; i <= steps; i++) {
       const t = (2 * i) / steps - 1; // -1 .. 1
       const px2 = x0 + (spanW * i) / steps;
-      const py2 = bottom + sag * (1 - t * t); // sags *down* from the rope line
+      const py2 = bottom + sag * (1 - t * t); // rope sags gently
       g.lineBetween(px, py, px2, py2);
       px = px2;
       py = py2;
     }
-    // Triangular flags hanging from the rope.
+    // Triangular flags hanging down from the rope.
     for (let f = 0; f < 4; f++) {
       const fx = x0 + ((f + 0.5) * spanW) / 4;
       const t = (fx - (x0 + spanW / 2)) / (spanW / 2);
       const ropeY = bottom + sag * (1 - t * t);
       const size = Math.min(0.22, spanW / 5);
       g.fillStyle(f % 3 === 0 ? COLORS.green : f % 3 === 1 ? COLORS.red : COLORS.cream, 1);
-      g.fillTriangle(fx - size, ropeY, fx + size, ropeY, fx, ropeY + size * 1.6);
+      g.fillTriangle(fx - size, ropeY, fx + size, ropeY, fx, ropeY - size * 1.6);
     }
   }
   // Warm glow so it reads as festive on a small screen.
   g.fillStyle(COLORS.sun, 0.1);
-  g.fillRect(x, bottom, width, 0.5);
+  g.fillRect(x, bottom - 0.25, width, 0.5);
 }
 
 /** A small book (cream page stack, red cover, gold spine). */

@@ -48,3 +48,5 @@ next-env.d.ts
 .eslintcache
 .turbo
 .swc
+.agent2-temp/
+.agent2-tmp/

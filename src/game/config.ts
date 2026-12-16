@@ -61,6 +61,16 @@ export const BUNTING_MAX_SPANS = 3;
 /** Visual height of the bunting band above its underside. */
 export const BUNTING_THICK = 1.5;
 
+/** Draw height of the hero art in metres (1.4x the old 2.25 m figure). */
+export const HERO_DRAW_H = 3.73;
+/** Baseline (feet) row in the hero SVG, as a fraction of its height. */
+export const HERO_ORIGIN_Y = 350 / 360;
+/** Drawn size of the gold book including its glow, metres. */
+export const BOOK_DRAW = 1.35;
+/** Background village strip: drawn height (m) and SVG aspect ratio. */
+export const BG_TILE_H = 2.4;
+export const BG_TILE_ASPECT = 640 / 120;
+
 export const BOOK = {
   size: 0.6,
   /** Minimum seconds between two books (the contract), plus a small buffer. */
@@ -95,25 +105,30 @@ export const ART = {
 } as const;
 
 export const COLORS = {
-  sky: 0xeaf3e6,
-  skyBand: 0xf7efd6,
-  sun: 0xffcf66,
-  hillFar: 0xa6d3a0,
-  hillNear: 0x7dbb74,
-  grass: 0x4e9f3d,
-  grassDark: 0x3d8230,
-  grassLight: 0x74c65c,
-  soil: 0x8a5a3b,
-  soilDark: 0x6d4630,
+  /** Pale soft blue sky, cream near the horizon, very low contrast. */
+  sky: 0xdcecf6,
+  skyLow: 0xf3f0e4,
+  skyHorizon: 0xfaf4e4,
+  cloud: 0xf7fbff,
+  hillFar: 0xcfe3e9,
+  hillNear: 0xc4dbd5,
+  ground: 0xf2ead7,
+  groundLine: 0x1f3329,
+  /** Backdrop silhouettes: pale, never red/dark/gold. */
+  bgVillage: 0xd3e4ee,
+  /** Hero and obstacles use thick dark outlines. */
+  ink: 0x17231c,
+  obstacleInk: 0x241010,
   green: 0x2e7d32,
   greenDark: 0x1b5e20,
   red: 0xc62828,
   redDark: 0x8e1b1b,
   cream: 0xfff4de,
   creamDark: 0xeadfc6,
+  gold: 0xffc400,
+  cyan: 0x00d5e8,
   trunk: 0x7a4e2d,
   leaf: 0x3e8e41,
   leafDark: 0x2c6c30,
   water: 0x5c9fc4,
-  ink: 0x2b221b,
 } as const;

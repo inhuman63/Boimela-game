@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="360" viewBox="0 0 180 360">
+  <!-- scarf -->
+  <path d="M82 124 L20 112 L24 92 L86 100 Z" fill="#c62828" stroke="#17231c" stroke-width="7" stroke-linejoin="round"/>
+  <!-- backpack -->
+  <rect x="30" y="152" width="54" height="96" rx="16" fill="#c62828" stroke="#17231c" stroke-width="9"/>
+  <rect x="40" y="192" width="32" height="32" rx="8" fill="#8e1b1b" stroke="#17231c" stroke-width="6"/>
+  <!-- back arm (swings back) -->
+  <g transform="rotate(32 74 164)">
+    <rect x="65" y="164" width="18" height="58" rx="9" fill="#2e7d32" stroke="#17231c" stroke-width="8"/>
+    <circle cx="74" cy="226" r="10" fill="#f2b98a" stroke="#17231c" stroke-width="7"/>
+  </g>
+  <!-- back leg -->
+  <g transform="rotate(-20 86 240)">
+    <rect x="75" y="240" width="22" height="94" rx="11" fill="#fff4de" stroke="#17231c" stroke-width="9"/>
+    <rect x="66" y="326" width="40" height="22" rx="9" fill="#c62828" stroke="#17231c" stroke-width="8"/>
+  </g>
+  <!-- front leg -->
+  <g transform="rotate(18 106 240)">
+    <rect x="95" y="240" width="22" height="94" rx="11" fill="#fff4de" stroke="#17231c" stroke-width="9"/>
+    <rect x="94" y="326" width="40" height="22" rx="9" fill="#c62828" stroke="#17231c" stroke-width="8"/>
+  </g>
+  <!-- neck -->
+  <rect x="94" y="114" width="20" height="28" rx="6" fill="#f2b98a" stroke="#17231c" stroke-width="7"/>
+  <!-- torso -->
+  <rect x="70" y="136" width="58" height="112" rx="18" fill="#2e7d32" stroke="#17231c" stroke-width="9"/>
+  <rect x="74" y="224" width="50" height="10" rx="5" fill="#1b5e20"/>
+  <!-- front arm (swings forward) -->
+  <g transform="rotate(-32 120 164)">
+    <rect x="111" y="164" width="18" height="58" rx="9" fill="#2e7d32" stroke="#17231c" stroke-width="8"/>
+    <circle cx="120" cy="226" r="10" fill="#f2b98a" stroke="#17231c" stroke-width="7"/>
+  </g>
+  <!-- head -->
+  <circle cx="104" cy="92" r="36" fill="#f2b98a" stroke="#17231c" stroke-width="9"/>
+  <path d="M68 82 Q70 46 104 46 Q138 46 140 82 Q104 64 68 82 Z" fill="#2b221b" stroke="#17231c" stroke-width="6" stroke-linejoin="round"/>
+  <!-- glasses -->
+  <circle cx="93" cy="95" r="15" fill="#e6f4ff" fill-opacity="0.9" stroke="#17231c" stroke-width="6"/>
+  <circle cx="121" cy="95" r="15" fill="#e6f4ff" fill-opacity="0.9" stroke="#17231c" stroke-width="6"/>
+  <rect x="104" y="92" width="9" height="5" rx="2" fill="#17231c"/>
+  <circle cx="93" cy="95" r="4" fill="#17231c"/>
+  <circle cx="121" cy="95" r="4" fill="#17231c"/>
+  <path d="M98 117 Q106 124 114 117" fill="none" stroke="#17231c" stroke-width="5" stroke-linecap="round"/>
+</svg>

@@ -6,20 +6,29 @@
  *   driven by the frame delta), so the jump, the speed ramp and collisions
  *   never depend on the frame rate. A stalled frame is capped so the runner
  *   can never be teleported through an obstacle.
- * - The camera zooms to fit the 9 x 16 m world into the container, so every
- *   screen shows the same amount of world. Wider screens (a tablet) show more
- *   room ahead, never less.
- * - The camera looks ahead by `SPAWN.cameraLead` seconds, so the reaction
- *   window grows with the speed instead of shrinking.
- * - Entities are drawn once into Graphics objects; scrolling layers redraw
- *   only when a new tile enters the view. No textures, no assets.
+ * - The camera zooms to fit the container width; the runner sits at a fixed
+ *   screen x and the world scrolls past in metres.
+ * - Entities are flat SVG images from assets/ (no downloaded art); the
+ *   background is a pale screen-space backdrop plus a low-contrast village
+ *   strip that scrolls slower than the playfield.
  */
 
 import Phaser from 'phaser';
 import {
+  ASSETS,
+  type AssetKey,
+} from './assets';
+import { drawBackdrop } from './art';
+import {
+  BG_TILE_ASPECT,
+  BG_TILE_H,
   BOOK,
-  COLORS,
+  BOOK_DRAW,
+  BUNTING_THICK,
   CAM,
+  COLORS,
+  HERO_DRAW_H,
+  HERO_ORIGIN_Y,
   MAX_SPEED,
   PLAYER,
   RUNNER_X,
@@ -30,18 +39,7 @@ import {
 } from './config';
 import { createVertical, stepVertical, tryJump, type VerticalState } from './vertical';
 import { createSpawner, planWave, spawnDelay, waveGap, type Wave } from './spawner';
-import {
-  drawBackdrop,
-  drawBook,
-  drawBunting,
-  drawDetailTile,
-  drawFarTile,
-  drawNearTile,
-  drawRunner,
-  drawWall,
-} from './art';
 
-const GROUND_Y = 0;
 /** Simulation step, seconds. */
 const STEP = 1 / 120;
 /** Never simulate more than this much time in one frame (a stalled tab). */
@@ -50,19 +48,34 @@ const MAX_FRAME_DT = 160 / 1000;
 const FOOT_OFFSET = -0.06;
 /** Horizontal collider half width, shared by the game and the solver. */
 const HW = PLAYER.w / 2;
-/**
- * Minimum visible width in metres. A phone (9:16) sees the whole 9 x 16 design
- * (minus a hair of side crop); a tablet in portrait sees further ahead.
- */
+/** Minimum visible width in metres. */
 const MIN_VIEW_W = 12.5;
-/** World metres per village tile (one tile wide). */
-const VILLAGE_PERIOD = 11;
+/** Parallax factor of the pale background village strip. */
+const BG_PARALLAX = 0.45;
+/** Number of background strip copies (covers the 360 px base width). */
+const BG_COPIES = 3;
+/** Depth order of the scene layers. */
+const DEPTH = {
+  backdrop: 0,
+  bgVillage: 1,
+  ground: 2,
+  wall: 3,
+  bunting: 4,
+  book: 5,
+  hero: 7,
+  fx: 8,
+  hud: 50,
+  hudText: 51,
+  flash: 55,
+  pause: 60,
+} as const;
+const FONT = '"Noto Sans Bengali", "Hind Siliguri", system-ui, sans-serif';
 
 interface WallView {
   x: number;
   width: number;
   top: number;
-  g: Phaser.GameObjects.Graphics;
+  img: Phaser.GameObjects.Image;
 }
 
 interface BuntingView {
@@ -70,31 +83,16 @@ interface BuntingView {
   width: number;
   bottom: number;
   spans: number;
-  g: Phaser.GameObjects.Graphics;
+  rope: Phaser.GameObjects.Graphics;
+  bubbles: Phaser.GameObjects.Image[];
 }
 
 interface BookView {
   x: number;
   y: number;
-  g: Phaser.GameObjects.Graphics;
+  img: Phaser.GameObjects.Image;
   taken: boolean;
 }
-
-interface Layer {
-  g: Phaser.GameObjects.Graphics;
-  /** World x of the tile currently drawn into this graphics, if any. */
-  key: number | undefined;
-}
-
-/** Most scenery tiles shown at once (a phone shows ~2, a tablet ~3). */
-const LAYER_POOL = 8;
-
-/** Draw the scenery tiles, far to near, at the tile origin ox. */
-const SCENERY: ReadonlyArray<(g: Phaser.GameObjects.Graphics, ox: number, gy: number) => void> = [
-  drawFarTile,
-  drawNearTile,
-  drawDetailTile,
-];
 
 export interface RunnerSceneHooks {
   /** Called exactly once per run, with whole metres and whole books. */
@@ -106,7 +104,7 @@ export class RunnerScene extends Phaser.Scene {
 
   /** World x of the runner's centre, metres. */
   private worldX = 0;
-  /** Seconds of simulated running time (drives the speed). */
+  /** Seconds of simulated running time (drives the speed and animations). */
   private runTime = 0;
   private books = 0;
   private over = false;
@@ -114,7 +112,6 @@ export class RunnerScene extends Phaser.Scene {
 
   private vertical: VerticalState = createVertical();
   private accumulator = 0;
-  private lastLandAt = -10;
 
   private spawner = createSpawner(1);
   private planCursor = 0;
@@ -123,13 +120,12 @@ export class RunnerScene extends Phaser.Scene {
   private walls: WallView[] = [];
   private bunting: BuntingView[] = [];
   private bookViews: BookView[] = [];
-  private layers: Layer[] = [];
-  /** Scenery tiles currently drawn, keyed by the world x of their tile. */
-  private pools = new Map<number, Layer>();
-  /** Metres per village tile (and the scenery loop below). */
-  private layerPeriod = VILLAGE_PERIOD;
 
-  private runner!: Phaser.GameObjects.Graphics;
+  private backdropG!: Phaser.GameObjects.Graphics;
+  private groundG!: Phaser.GameObjects.Graphics;
+  private bgStrip: Phaser.GameObjects.Image[] = [];
+  private hero!: Phaser.GameObjects.Image;
+  private heroShadow!: Phaser.GameObjects.Graphics;
   private hud!: Phaser.GameObjects.Graphics;
   private hudText!: Phaser.GameObjects.Text;
   private pauseOverlay!: Phaser.GameObjects.Container;
@@ -141,12 +137,8 @@ export class RunnerScene extends Phaser.Scene {
   private viewLeft = 0;
   /** Screen pixels per metre. */
   private zoom = 1;
-  /** Screen y of the ground surface (the bottom of the canvas). */
+  /** Screen y of the ground surface. */
   private stageY = 0;
-  /** Everything in the world lives here; its transform is the camera. */
-  private worldRoot!: Phaser.GameObjects.Container;
-  private backdrop!: Phaser.GameObjects.Graphics;
-  private backdropKey = '';
 
   private readonly onResize = () => this.layout();
   private readonly onVisibility = () => {
@@ -156,6 +148,13 @@ export class RunnerScene extends Phaser.Scene {
   constructor(hooks: RunnerSceneHooks) {
     super('runner');
     this.hooks = hooks;
+  }
+
+  preload(): void {
+    for (const key of Object.keys(ASSETS) as AssetKey[]) {
+      const a = ASSETS[key];
+      this.load.svg(key, a.url, { width: a.w, height: a.h });
+    }
   }
 
   create(): void {
@@ -174,40 +173,40 @@ export class RunnerScene extends Phaser.Scene {
     this.vertical = createVertical();
     this.spawner = createSpawner((Date.now() & 0x7fffffff) | 1);
     // A little after the first moment of life: the player gets to see the
-    // village before the first wall scrolls in.
+    // scene before the first obstacle scrolls in.
     this.planCursor = spawnDelay(this.spawner.rng) * START_SPEED;
 
-    // One container carries the whole world; its transform is the camera.
-    this.worldRoot = this.add.container(0, 0).setDepth(0);
+    // Static pale backdrop (screen space).
+    this.backdropG = this.add.graphics().setDepth(DEPTH.backdrop);
 
-    this.backdrop = this.add.graphics();
-    this.backdropKey = '';
-    this.worldRoot.add(this.backdrop);
-
-    // Scenery: a pool of graphics; each holds one village tile, drawn once
-    // and then moved as the world scrolls.
-    this.layerPeriod = VILLAGE_PERIOD;
-    this.layers = [];
-    this.pools = new Map();
-    for (let i = 0; i < LAYER_POOL; i++) {
-      const g = this.add.graphics();
-      this.worldRoot.add(g);
-      this.layers.push({ g, key: undefined });
+    // Low-contrast village strip, scrolling slowly behind the playfield.
+    this.bgStrip = [];
+    for (let i = 0; i < BG_COPIES; i++) {
+      this.bgStrip.push(
+        this.add.image(0, 0, 'bg_village').setOrigin(0, 1).setDepth(DEPTH.bgVillage),
+      );
     }
 
-    this.runner = this.add.graphics();
-    this.worldRoot.add(this.runner);
+    // Ground line and hero shadow.
+    this.groundG = this.add.graphics().setDepth(DEPTH.ground);
+    this.heroShadow = this.add.graphics().setDepth(DEPTH.ground);
 
-    // Screen-space UI (not in the world container).
-    this.hud = this.add.graphics().setDepth(50);
+    // Hero (SVG poses).
+    this.hero = this.add
+      .image(0, 0, 'hero_run1')
+      .setOrigin(0.5, HERO_ORIGIN_Y)
+      .setDepth(DEPTH.hero);
+
+    // Screen-space UI (not in the world).
+    this.hud = this.add.graphics().setDepth(DEPTH.hud);
     this.hudText = this.add
       .text(0, 0, '', {
-        fontFamily: '"Noto Sans Bengali", "Hind Siliguri", system-ui, sans-serif',
+        fontFamily: FONT,
         fontSize: '17px',
         color: '#FFF4DE',
         fontStyle: 'bold',
       })
-      .setDepth(51);
+      .setDepth(DEPTH.hudText);
     this.pauseOverlay = this.buildPauseOverlay();
 
     this.bindInput();
@@ -220,9 +219,9 @@ export class RunnerScene extends Phaser.Scene {
     this.layout();
     // Plan the first wave right away and draw the opening screen.
     this.maybePlan();
-    this.updateLayers();
-    this.drawEntities();
-    this.drawRunnerSprite();
+    this.updateCamera();
+    this.updateVisuals();
+    this.drawHud();
   }
 
   // ---------------------------------------------------------------- layout
@@ -231,22 +230,26 @@ export class RunnerScene extends Phaser.Scene {
     return Math.min(MAX_SPEED, START_SPEED + SPEED_RAMP * this.runTime);
   }
 
-  /** Zoom to fit the whole 9 x 16 world, then use spare width to see further. */
+  /** Zoom to fit the world, then use spare width to see further. */
   private layout(): void {
     const w = Math.max(1, this.scale.width);
     const h = Math.max(1, this.scale.height);
-    // The world/ground sits at the bottom of the stage, in screen pixels.
-    // All art is drawn with y "up" from the ground (metres), so the world is
-    // mirrored; x stays screen-ish because in a scaled container the scale
-    // applies to the pixels but not to where a graphic is placed.
     const band = CAM.groundAboveBottom + CAM.skyHeight;
     this.zoom = Math.min(h / band, w / MIN_VIEW_W);
     this.viewW = Math.max(MIN_VIEW_W, w / this.zoom);
     // Screen y of the ground surface.
     this.stageY = h - CAM.groundAboveBottom * this.zoom;
-    this.worldRoot.setScale(this.zoom, -this.zoom);
+
+    this.backdropG.clear();
+    drawBackdrop(this.backdropG, w, h, this.stageY);
+
+    // A clear dark ground line.
+    this.groundG.clear();
+    this.groundG.fillStyle(COLORS.groundLine, 1);
+    this.groundG.fillRect(0, this.stageY - 2.5, w, 5);
 
     this.updateCamera();
+    this.updateVisuals();
     this.drawHud();
     if (this.pauseOverlay) {
       if (this.pauseShade) {
@@ -268,57 +271,16 @@ export class RunnerScene extends Phaser.Scene {
     // The visible world starts a little left of the runner, so the runner is
     // drawn at RUNNER_X from the left edge, with most of the road ahead.
     this.viewLeft = this.worldX - RUNNER_X;
-    this.worldRoot.setX(-this.viewLeft * this.zoom);
-    this.worldRoot.setY(this.stageY);
   }
 
-  /** Pick a free layer and (re)draw it so its village hugs the ground. */
-  private showTile(layer: Layer, base: number): void {
-    layer.g.clear();
-    for (const draw of SCENERY) draw(layer.g, 0, GROUND_Y);
-    layer.key = base;
-    this.pools.set(base, layer);
-    layer.g.setX(base);
-    layer.g.setVisible(true);
+  /** Screen x of a world x (metres -> canvas pixels). */
+  private screenX(worldX: number): number {
+    return (worldX - this.viewLeft) * this.zoom;
   }
 
-  private updateLayers(): void {
-    const left = this.cameraLeft();
-    const right = left + this.viewW;
-    // The horizon and hills only depend on where the screen is: redraw the
-    // backdrop (a handful of rects and ellipses) when it has moved.
-    const backdropKey = `${Math.floor(left * 2) / 2}:${Math.round(this.viewW * 2)}`;
-    if (this.backdropKey !== backdropKey) {
-      this.backdropKey = backdropKey;
-      drawBackdrop(this.backdrop, GROUND_Y, left, this.viewW);
-    }
-    // Scenery is drawn once per tile and then moved to its world x.
-    for (const layer of this.layers) {
-      if (layer.key === undefined) continue;
-      layer.g.setX(layer.key);
-    }
-    const first = Math.floor(left / this.layerPeriod) - 1;
-    const last = Math.floor(right / this.layerPeriod) + 1;
-    for (let i = first; i <= last; i++) {
-      const base = i * this.layerPeriod;
-      if (this.pools.has(base)) continue;
-      const recycled = freeLayer(this.layers);
-      if (!recycled) return;
-      if (recycled.key !== undefined) this.pools.delete(recycled.key);
-      this.showTile(recycled, base);
-    }
-    for (const layer of this.layers) {
-      if (layer.key === undefined) {
-        layer.g.setVisible(false);
-        continue;
-      }
-      const inView = layer.key > left - this.layerPeriod && layer.key < right + this.layerPeriod;
-      if (!inView) {
-        layer.g.setVisible(false);
-        this.pools.delete(layer.key);
-        layer.key = undefined;
-      }
-    }
+  /** Screen y of a height above the ground (metres -> canvas pixels). */
+  private screenY(height: number): number {
+    return this.stageY - height * this.zoom;
   }
 
   // ----------------------------------------------------------------- spawn
@@ -353,28 +315,31 @@ export class RunnerScene extends Phaser.Scene {
     }
   }
 
-  /** A graphics of its own for one world entity (positioned by the caller). */
-  private newItem(depth: number): Phaser.GameObjects.Graphics {
-    const g = this.add.graphics().setDepth(depth);
-    this.worldRoot.add(g);
-    return g;
-  }
-
   private instantiate(wave: Wave): void {
     for (const w of wave.walls) {
-      const g = this.newItem(2);
-      drawWall(g, 0, w.width, w.top);
-      this.walls.push({ x: this.worldX + w.x, width: w.width, top: w.top, g });
+      const key = pickObstacle(w.width, w.top);
+      const img = this.add
+        .image(0, 0, key)
+        .setOrigin(0.5, 1)
+        .setDepth(DEPTH.wall);
+      this.walls.push({ x: this.worldX + w.x, width: w.width, top: w.top, img });
     }
     for (const b of wave.bunting) {
-      const g = this.newItem(3);
-      drawBunting(g, 0, b.width, b.bottom, b.spans);
+      const rope = this.add.graphics().setDepth(DEPTH.bunting);
+      const count = Math.max(2, Math.round(b.width / 0.95));
+      const bubbles: Phaser.GameObjects.Image[] = [];
+      for (let i = 0; i < count; i++) {
+        bubbles.push(
+          this.add.image(0, 0, 'bubble').setOrigin(0.5, 0.5).setDepth(DEPTH.bunting),
+        );
+      }
       this.bunting.push({
         x: this.worldX + b.x,
         width: b.width,
         bottom: b.bottom,
         spans: b.spans,
-        g,
+        rope,
+        bubbles,
       });
     }
     for (const b of wave.books) {
@@ -383,12 +348,12 @@ export class RunnerScene extends Phaser.Scene {
       // spacing only ever grows for a real player (who is slower than that).
       if ((x - this.lastBookX) / MAX_SPEED < BOOK.minGap + BOOK.gapBuffer) continue;
       this.lastBookX = x;
-      const g = this.newItem(4);
-      drawBook(g, 0, b.y, BOOK.size);
-      this.bookViews.push({ x, y: b.y, g, taken: false });
+      const img = this.add
+        .image(0, 0, 'book')
+        .setOrigin(0.5, 0.5)
+        .setDepth(DEPTH.book);
+      this.bookViews.push({ x, y: b.y, img, taken: false });
     }
-    // Keep the runner drawn in front of the obstacles and books.
-    if (this.runner) this.worldRoot.bringToTop(this.runner);
   }
 
   // ------------------------------------------------------------- collision
@@ -421,36 +386,42 @@ export class RunnerScene extends Phaser.Scene {
       if (overlapX && overlapY) {
         book.taken = true;
         this.books += 1;
-        book.g.clear();
+        book.img.setVisible(false);
         this.pop(book.x, book.y + BOOK.size / 2);
       }
     }
   }
 
+  /** "+50" floating up from a collected book (visual only, no score here). */
   private pop(x: number, y: number): void {
-    const ring = this.newItem(5);
-    ring.lineStyle(0.06, COLORS.red, 1);
-    ring.strokeCircle(0, 0, 0.26);
-    ring.fillStyle(COLORS.cream, 0.85);
-    ring.fillCircle(0, 0, 0.17);
-    ring.setPosition(x, y);
+    const label = this.add
+      .text(this.screenX(x), this.screenY(y), '+50', {
+        fontFamily: FONT,
+        fontSize: '26px',
+        color: '#FFC400',
+        stroke: '#3E2A00',
+        strokeThickness: 6,
+        fontStyle: 'bold',
+      })
+      .setOrigin(0.5)
+      .setDepth(DEPTH.fx);
     this.tweens.add({
-      targets: ring,
+      targets: label,
+      y: label.y - 52,
       alpha: 0,
-      scale: 2.4,
-      duration: 240,
-      onComplete: () => ring.destroy(),
+      duration: 700,
+      ease: 'Cubic.easeOut',
+      onComplete: () => label.destroy(),
     });
   }
 
   // ------------------------------------------------------------------ loop
 
   update(_time: number, delta: number): void {
-    // Follow the runner before anything is drawn (the camera matrix is read
-    // during the render pass, after this update).
+    // Follow the runner before anything is drawn.
     this.updateCamera();
     if (this.over) {
-      this.drawRunnerSprite();
+      this.updateVisuals();
       return;
     }
     if (this.paused) {
@@ -467,9 +438,7 @@ export class RunnerScene extends Phaser.Scene {
     }
 
     this.updateCamera();
-    this.updateLayers();
-    this.drawEntities();
-    this.drawRunnerSprite();
+    this.updateVisuals();
     this.drawHud();
   }
 
@@ -490,7 +459,7 @@ export class RunnerScene extends Phaser.Scene {
     // height, then advance vertical motion and world distance by one step.
     this.collide();
     if (this.over) return;
-    if (stepVertical(this.vertical, dt, speed)) this.lastLandAt = this.runTime;
+    stepVertical(this.vertical, dt, speed);
     this.worldX += speed * dt;
     this.despawn();
   }
@@ -501,21 +470,22 @@ export class RunnerScene extends Phaser.Scene {
     if (this.walls.length > 48 && this.walls[0].x < cutoff) {
       this.walls = this.walls.filter((w) => {
         if (w.x >= cutoff) return true;
-        w.g.destroy();
+        w.img.destroy();
         return false;
       });
     }
     if (this.bunting.length > 48 && this.bunting[0].x < cutoff) {
       this.bunting = this.bunting.filter((b) => {
         if (b.x >= cutoff) return true;
-        b.g.destroy();
+        b.rope.destroy();
+        for (const bub of b.bubbles) bub.destroy();
         return false;
       });
     }
     if (this.bookViews.length > 48 && this.bookViews[0].x < cutoff) {
       this.bookViews = this.bookViews.filter((b) => {
         if (b.x >= cutoff) return true;
-        b.g.destroy();
+        b.img.destroy();
         return false;
       });
     }
@@ -523,45 +493,111 @@ export class RunnerScene extends Phaser.Scene {
 
   // ------------------------------------------------------------------ art
 
-  private drawEntities(): void {
+  private updateVisuals(): void {
     const left = this.cameraLeft();
     const right = left + this.viewW;
+    const zoom = this.zoom;
 
+    // Pale background village: slow parallax strip on the horizon.
+    const tileH = BG_TILE_H * zoom;
+    const tileW = tileH * BG_TILE_ASPECT;
+    const scroll = left * zoom * BG_PARALLAX;
+    const startX = -(((scroll % tileW) + tileW) % tileW);
+    for (let i = 0; i < this.bgStrip.length; i++) {
+      const img = this.bgStrip[i];
+      const x = startX + i * tileW;
+      img.setPosition(x, this.stageY);
+      img.setDisplaySize(tileW, tileH);
+      img.setVisible(x < this.screenWidth() && x + tileW > 0);
+    }
+
+    // Obstacles: drawn to exactly fill their collision box on the ground.
     for (const w of this.walls) {
-      const visible = w.x > left - w.width - 1 && w.x < right;
-      w.g.setVisible(visible);
-      if (visible) w.g.setX(w.x);
+      const visible = w.x + w.width > left - 1 && w.x < right + 1;
+      w.img.setVisible(visible);
+      if (visible) {
+        w.img.setPosition(this.screenX(w.x + w.width / 2), this.stageY);
+        w.img.setDisplaySize(Math.max(1, w.width * zoom), Math.max(1, w.top * zoom));
+      }
     }
+
+    // Notification-bubble bunting hanging above the runner's jump apex.
     for (const b of this.bunting) {
-      const visible = b.x > left - b.width - 1 && b.x < right;
-      b.g.setVisible(visible);
-      if (visible) b.g.setX(b.x);
+      const visible = b.x + b.width > left - 1 && b.x < right + 1;
+      b.rope.setVisible(visible);
+      for (const bub of b.bubbles) bub.setVisible(visible);
+      if (!visible) continue;
+      const x0 = this.screenX(b.x);
+      const x1 = this.screenX(b.x + b.width);
+      const ropeY = this.screenY(b.bottom + BUNTING_THICK - 0.04);
+      const g = b.rope;
+      g.clear();
+      g.lineStyle(3, COLORS.obstacleInk, 0.9);
+      g.lineBetween(x0, ropeY, x1, ropeY);
+      const n = b.bubbles.length;
+      const slot = b.width / n;
+      const sizeM = Math.min(0.8, slot * 0.96);
+      const sizePx = sizeM * zoom;
+      const centerY = this.screenY(b.bottom + 1.45 - sizeM / 2);
+      for (let i = 0; i < n; i++) {
+        const cx = this.screenX(b.x + slot * (i + 0.5));
+        const bub = b.bubbles[i];
+        bub.setPosition(cx, centerY);
+        bub.setDisplaySize(sizePx, sizePx);
+        g.lineStyle(2, COLORS.obstacleInk, 0.85);
+        g.lineBetween(cx, ropeY, cx, centerY - sizePx / 2);
+      }
     }
+
+    // Gold books: floating and bobbing.
     for (const book of this.bookViews) {
-      const visible = !book.taken && book.x > left - 1 && book.x < right;
-      book.g.setVisible(visible);
-      if (visible) book.g.setX(book.x);
+      const visible = !book.taken && book.x > left - 1.5 && book.x < right + 1.5;
+      book.img.setVisible(visible);
+      if (visible) {
+        const bob = Math.sin(this.runTime * 4 + book.x * 1.3) * 0.07;
+        book.img.setPosition(
+          this.screenX(book.x),
+          this.screenY(book.y + BOOK.size / 2 + bob),
+        );
+        book.img.setDisplaySize(BOOK_DRAW * zoom, BOOK_DRAW * zoom);
+      }
     }
+
+    this.drawHero();
   }
 
-  private drawRunnerSprite(): void {
-    this.runner.clear();
-    this.runner.setX(this.worldX);
-    drawRunner(this.runner, {
-      x: 0,
-      feet: Math.max(-0.06, this.vertical.y + FOOT_OFFSET),
-      runPhase: this.worldX * 1.15,
-      airborne: this.vertical.phase !== 'ground',
-      falling: this.vertical.phase === 'fall',
-      squash: squashOf(this.vertical),
-      sinceLand: this.runTime - this.lastLandAt,
-    });
+  private drawHero(): void {
+    const feet = Math.max(-0.06, this.vertical.y + FOOT_OFFSET);
+    const sx = this.screenX(this.worldX);
+    const sy = this.screenY(feet);
+
+    let key: AssetKey = 'hero_run1';
+    if (this.vertical.phase === 'ground') {
+      key = Math.floor(this.runTime * 9) % 2 === 0 ? 'hero_run1' : 'hero_run2';
+    } else if (this.vertical.phase === 'fall') {
+      key = 'hero_fall';
+    } else {
+      key = 'hero_jump';
+    }
+    if (this.hero.texture.key !== key) this.hero.setTexture(key);
+
+    const drawH = HERO_DRAW_H * this.zoom;
+    const drawW = drawH * (180 / 360);
+    this.hero.setDisplaySize(drawW, drawH);
+    this.hero.setPosition(sx, sy);
+
+    // Soft shadow on the ground below the hero (shrinks while airborne).
+    const air = Math.max(0, this.vertical.y);
+    const g = this.heroShadow;
+    g.clear();
+    const sw = drawW * 0.62 * Math.max(0.45, 1 - air * 0.1);
+    g.fillStyle(COLORS.groundLine, 0.2);
+    g.fillEllipse(sx, this.stageY + 3, sw, 7);
   }
 
   // ------------------------------------------------------------------ HUD
 
   private drawHud(): void {
-    // CSS pixels of the real screen: the bar spans the whole width.
     const w = this.screenWidth();
     const pad = 12;
     const barH = 36;
@@ -599,18 +635,17 @@ export class RunnerScene extends Phaser.Scene {
   }
 
   private buildPauseOverlay(): Phaser.GameObjects.Container {
-    const font = '"Noto Sans Bengali", "Hind Siliguri", system-ui, sans-serif';
     const w = this.screenWidth();
     const h = this.screenHeight();
     const shade = this.add.rectangle(0, 0, w, h, 0x1b5e20, 0.62).setOrigin(0.5);
     this.pauseShade = shade;
     const panel = this.add.rectangle(0, 0, 280, 168, 0xfff4de, 1).setStrokeStyle(3, 0xc62828);
     const title = this.add
-      .text(0, -46, 'বিরতি', { fontFamily: font, fontSize: '26px', color: '#1B5E20', fontStyle: 'bold' })
+      .text(0, -46, 'বিরতি', { fontFamily: FONT, fontSize: '26px', color: '#1B5E20', fontStyle: 'bold' })
       .setOrigin(0.5);
     const hint = this.add
       .text(0, -10, 'চালিয়ে যেতে স্ক্রিনে আলতো করুন', {
-        fontFamily: font,
+        fontFamily: FONT,
         fontSize: '15px',
         color: '#2B221B',
         align: 'center',
@@ -619,13 +654,13 @@ export class RunnerScene extends Phaser.Scene {
       .setOrigin(0.5);
     const resume = this.add.rectangle(0, 46, 190, 46, 0x2e7d32).setStrokeStyle(2, 0x1b5e20);
     const resumeText = this.add
-      .text(0, 46, 'চালিয়ে যান ▶', { fontFamily: font, fontSize: '18px', color: '#FFF4DE', fontStyle: 'bold' })
+      .text(0, 46, 'চালিয়ে যান ▶', { fontFamily: FONT, fontSize: '18px', color: '#FFF4DE', fontStyle: 'bold' })
       .setOrigin(0.5);
     void resume;
     void resumeText;
     return this.add
       .container(0, 0, [shade, panel, title, hint, resume, resumeText])
-      .setDepth(60)
+      .setDepth(DEPTH.pause)
       .setVisible(false);
   }
 
@@ -694,9 +729,21 @@ export class RunnerScene extends Phaser.Scene {
   private flash(): void {
     this.cameras.main.shake(160, 0.004);
     const overlay = this.add
-      .rectangle(this.screenWidth() / 2, this.screenHeight() / 2, this.screenWidth(), this.screenHeight(), COLORS.red, 0.32)
-      .setDepth(55);
-    this.tweens.add({ targets: overlay, alpha: 0, duration: 300, onComplete: () => overlay.destroy() });
+      .rectangle(
+        this.screenWidth() / 2,
+        this.screenHeight() / 2,
+        this.screenWidth(),
+        this.screenHeight(),
+        COLORS.red,
+        0.32,
+      )
+      .setDepth(DEPTH.flash);
+    this.tweens.add({
+      targets: overlay,
+      alpha: 0,
+      duration: 300,
+      onComplete: () => overlay.destroy(),
+    });
   }
 
   // ---------------------------------------------------------------- cleanup
@@ -712,26 +759,16 @@ export class RunnerScene extends Phaser.Scene {
     this.walls = [];
     this.bunting = [];
     this.bookViews = [];
-    this.layers = [];
+    this.bgStrip = [];
   }
 }
 
-/** Pick a pool layer that is free, or the one whose tile is furthest behind. */
-function freeLayer(layers: Layer[]): Layer | undefined {
-  let best: Layer | undefined;
-  for (const layer of layers) {
-    if (layer.key === undefined) return layer;
-    if (!best || (best.key ?? 0) > layer.key) best = layer;
+/** Pick the obstacle art that best fits a wall's collision box. */
+function pickObstacle(width: number, top: number): AssetKey {
+  const ratio = top / Math.max(0.01, width);
+  if (ratio > 1.25) return 'obstacle_phone';
+  if (width / Math.max(0.01, top) > 1.5) {
+    return top <= 0.95 ? 'obstacle_pillow' : 'obstacle_tv';
   }
-  return best;
-}
-
-/**
- * Art-only squash factor for the runner: landing squashes it, jumping
- * stretches it. Purely cosmetic and frame-rate independent.
- */
-function squashOf(s: VerticalState): number {
-  if (s.phase === 'rise') return -0.6;
-  if (s.phase === 'ground') return 0;
-  return -0.2;
+  return 'obstacle_controller';
 }

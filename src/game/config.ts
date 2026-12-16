@@ -86,6 +86,22 @@ export const BOOK = {
   hitFrac: 0.9,
 } as const;
 
+/** AI helper orb: gives one shield, never any score. */
+export const AI_ORB = {
+  /** Collider size in metres. */
+  size: 0.7,
+  /** Bottom edge above the ground (metres): floats at chest height. */
+  y: 1.15,
+  /** Drawn size including the glow, metres. */
+  draw: 1.35,
+  /** Hitbox as a fraction of the size (forgiving). */
+  hitFrac: 0.9,
+  /** Seconds into a run when the first orb appears. */
+  firstDelay: 15,
+  /** Rough seconds between orbs after that (about every 25 s). */
+  interval: 25,
+} as const;
+
 export const SPAWN = {
   /** Gap (seconds) between waves, slowly tightening with progress. */
   gapMin: 0.9,

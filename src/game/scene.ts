@@ -20,6 +20,7 @@ import {
 } from './assets';
 import { drawBackdrop } from './art';
 import {
+  AI_ORB,
   BG_TILE_ASPECT,
   BG_TILE_H,
   BOOK,
@@ -62,6 +63,7 @@ const DEPTH = {
   wall: 3,
   bunting: 4,
   book: 5,
+  shield: 6,
   hero: 7,
   fx: 8,
   hud: 50,
@@ -93,6 +95,16 @@ interface BookView {
   img: Phaser.GameObjects.Image;
   taken: boolean;
 }
+
+interface AiView {
+  x: number;
+  y: number;
+  img: Phaser.GameObjects.Image;
+  taken: boolean;
+}
+
+/** Extra world distance (m) the shield keeps protecting past an obstacle. */
+const SHIELD_MARGIN = 0.15;
 
 export interface RunnerSceneHooks {
   /** Called exactly once per run, with whole metres and whole books. */
@@ -131,6 +143,16 @@ export class RunnerScene extends Phaser.Scene {
   private walls: WallView[] = [];
   private bunting: BuntingView[] = [];
   private bookViews: BookView[] = [];
+  private aiViews: AiView[] = [];
+
+  /** AI shield state: at most one shield, absorbs one hit. */
+  private shielded = false;
+  /** World x until which the runner stays invulnerable after a shield break. */
+  private invulnUntilX = -1;
+  /** Run time (s) at which the next AI orb may appear. */
+  private nextAiAt: number = AI_ORB.firstDelay;
+  private shieldRing!: Phaser.GameObjects.Image;
+  private aiToast: Phaser.GameObjects.Text | null = null;
 
   private backdropG!: Phaser.GameObjects.Graphics;
   private groundG!: Phaser.GameObjects.Graphics;
@@ -154,12 +176,14 @@ export class RunnerScene extends Phaser.Scene {
   /** Small first-appearance labels above the first obstacle / book / AI. */
   private labeledObstacle = false;
   private labeledBook = false;
+  private labeledAi = false;
   private obstacleLabel: {
     text: Phaser.GameObjects.Text;
     wall?: WallView;
     bunting?: BuntingView;
   } | null = null;
   private bookLabel: { text: Phaser.GameObjects.Text; book: BookView } | null = null;
+  private aiLabel: { text: Phaser.GameObjects.Text; orb: AiView } | null = null;
 
   /** Visible world width in metres (>= MIN_VIEW_W). */
   private viewW = VIEW_W;
@@ -193,9 +217,14 @@ export class RunnerScene extends Phaser.Scene {
     this.walls = [];
     this.bunting = [];
     this.bookViews = [];
+    this.aiViews = [];
     this.over = false;
     this.paused = false;
     this.accumulator = 0;
+    this.shielded = false;
+    this.invulnUntilX = -1;
+    this.nextAiAt = AI_ORB.firstDelay;
+    this.aiToast = null;
     this.viewLeft = 0;
     this.worldX = 0;
     this.runTime = 0;
@@ -212,8 +241,10 @@ export class RunnerScene extends Phaser.Scene {
     this.hintNotified = false;
     this.labeledObstacle = false;
     this.labeledBook = false;
+    this.labeledAi = false;
     this.obstacleLabel = null;
     this.bookLabel = null;
+    this.aiLabel = null;
 
     // Static pale backdrop (screen space).
     this.backdropG = this.add.graphics().setDepth(DEPTH.backdrop);
@@ -235,6 +266,13 @@ export class RunnerScene extends Phaser.Scene {
       .image(0, 0, 'hero_run1')
       .setOrigin(0.5, HERO_ORIGIN_Y)
       .setDepth(DEPTH.hero);
+
+    // AI shield ring, drawn around the hero while a shield is active.
+    this.shieldRing = this.add
+      .image(0, 0, 'shield')
+      .setOrigin(0.5, 0.5)
+      .setDepth(DEPTH.shield)
+      .setVisible(false);
 
     // Screen-space UI (not in the world).
     this.hud = this.add.graphics().setDepth(DEPTH.hud);
@@ -410,7 +448,124 @@ export class RunnerScene extends Phaser.Scene {
     }
   }
 
+  /** Place an AI helper orb about every 25 s, never on top of another item. */
+  private maybeSpawnAi(): void {
+    if (this.runTime < this.nextAiAt) return;
+    if (this.shielded) {
+      // Max one shield: wait a little and try again later.
+      this.nextAiAt = this.runTime + 4;
+      return;
+    }
+    for (const ahead of [10, 9, 8, 7]) {
+      const x = this.worldX + ahead;
+      if (!this.aiSpotFree(x)) continue;
+      const img = this.add
+        .image(0, 0, 'ai_orb')
+        .setOrigin(0.5, 0.5)
+        .setDepth(DEPTH.book);
+      this.aiViews.push({ x, y: AI_ORB.y, img, taken: false });
+      this.nextAiAt = this.runTime + AI_ORB.interval + (Math.random() * 4 - 2);
+      return;
+    }
+    this.nextAiAt = this.runTime + 0.5;
+  }
+
+  /** Keep the orb clear of obstacles and other pickups. */
+  private aiSpotFree(x: number): boolean {
+    const pad = 2.2;
+    for (const w of this.walls) {
+      if (w.x - pad < x && x < w.x + w.width + pad) return false;
+    }
+    for (const b of this.bunting) {
+      if (b.x - pad < x && x < b.x + b.width + pad) return false;
+    }
+    for (const b of this.bookViews) {
+      if (Math.abs(b.x - x) < 1.8) return false;
+    }
+    for (const a of this.aiViews) {
+      if (Math.abs(a.x - x) < 2) return false;
+    }
+    return true;
+  }
+
   // ------------------------------------------------------------- collision
+
+  /**
+   * Absorb a hit with the AI shield (or stay safe while already invulnerable
+   * just past a broken shield). Returns true when the hit is ignored.
+   */
+  private absorbHit(obstacleRight: number): boolean {
+    // Overlap ends when the runner's centre passes the right edge plus its
+    // collider half width, so invulnerability must last at least that long.
+    const safeUntil = obstacleRight + HW + SHIELD_MARGIN;
+    if (this.worldX < this.invulnUntilX) {
+      this.invulnUntilX = Math.max(this.invulnUntilX, safeUntil);
+      return true;
+    }
+    if (!this.shielded) return false;
+    this.shielded = false;
+    this.invulnUntilX = safeUntil;
+    this.breakShieldFx();
+    return true;
+  }
+
+  private activateShield(): void {
+    this.shielded = true;
+    this.showAiToast();
+  }
+
+  private showAiToast(): void {
+    if (this.aiToast) {
+      this.tweens.killTweensOf(this.aiToast);
+      this.aiToast.destroy();
+      this.aiToast = null;
+    }
+    const w = this.screenWidth();
+    const toast = this.add
+      .text(w / 2, 56, 'AI সহায়ক: বুঝতে সাহায্য করে, পড়াটা তোমার!', {
+        fontFamily: FONT,
+        fontSize: '14px',
+        color: '#043B44',
+        backgroundColor: '#D9FBFF',
+        padding: { x: 10, y: 6 },
+        align: 'center',
+        wordWrap: { width: w - 44 },
+        fontStyle: 'bold',
+      })
+      .setOrigin(0.5, 0)
+      .setDepth(DEPTH.hudText);
+    this.aiToast = toast;
+    this.tweens.add({
+      targets: toast,
+      alpha: 0,
+      delay: 2600,
+      duration: 450,
+      onComplete: () => {
+        if (this.aiToast === toast) this.aiToast = null;
+        toast.destroy();
+      },
+    });
+  }
+
+  private breakShieldFx(): void {
+    this.shieldRing.setVisible(false);
+    const feet = Math.max(-0.06, this.vertical.y + FOOT_OFFSET);
+    const size = 4.8 * this.zoom;
+    const burst = this.add
+      .image(this.screenX(this.worldX), this.screenY(feet + 1.76), 'shield')
+      .setDepth(DEPTH.fx)
+      .setDisplaySize(size, size);
+    this.tweens.add({
+      targets: burst,
+      scaleX: burst.scaleX * 1.6,
+      scaleY: burst.scaleY * 1.6,
+      alpha: 0,
+      duration: 320,
+      ease: 'Cubic.easeOut',
+      onComplete: () => burst.destroy(),
+    });
+    this.cameras.main.shake(110, 0.003);
+  }
 
   private collide(): void {
     // `vertical.y` is the feet height above the ground, matching solver.hits.
@@ -420,6 +575,7 @@ export class RunnerScene extends Phaser.Scene {
       const overlap = Math.abs(w.x + w.width / 2 - this.worldX) < w.width / 2 + HW;
       // The feet must be above the wall top (a hair of forgiveness).
       if (overlap && feet < w.top - 0.05) {
+        if (this.absorbHit(w.x + w.width)) continue;
         this.gameOver();
         return;
       }
@@ -428,6 +584,7 @@ export class RunnerScene extends Phaser.Scene {
       const overlap = this.worldX + HW > b.x && this.worldX - HW < b.x + b.width;
       // The head must stay below the bunting's underside.
       if (overlap && head > b.bottom) {
+        if (this.absorbHit(b.x + b.width)) continue;
         this.gameOver();
         return;
       }
@@ -442,6 +599,17 @@ export class RunnerScene extends Phaser.Scene {
         this.books += 1;
         book.img.setVisible(false);
         this.pop(book.x, book.y + BOOK.size / 2);
+      }
+    }
+    for (const orb of this.aiViews) {
+      if (orb.taken || this.shielded) continue;
+      const half = (AI_ORB.size * AI_ORB.hitFrac) / 2;
+      const overlapX = Math.abs(orb.x - this.worldX) < half + HW;
+      const overlapY = feet < orb.y + AI_ORB.size && head > orb.y;
+      if (overlapX && overlapY) {
+        orb.taken = true;
+        orb.img.setVisible(false);
+        this.activateShield();
       }
     }
   }
@@ -570,6 +738,7 @@ export class RunnerScene extends Phaser.Scene {
     this.runTime += dt;
     const speed = this.speed();
     this.maybePlan();
+    this.maybeSpawnAi();
     // Match solver.simulate: test the collision at the current position and
     // height, then advance vertical motion and world distance by one step.
     this.collide();
@@ -601,6 +770,13 @@ export class RunnerScene extends Phaser.Scene {
       this.bookViews = this.bookViews.filter((b) => {
         if (b.x >= cutoff) return true;
         b.img.destroy();
+        return false;
+      });
+    }
+    if (this.aiViews.length > 0 && this.aiViews[0].x < cutoff) {
+      this.aiViews = this.aiViews.filter((a) => {
+        if (a.x >= cutoff) return true;
+        a.img.destroy();
         return false;
       });
     }
@@ -678,8 +854,39 @@ export class RunnerScene extends Phaser.Scene {
       }
     }
 
+    // AI helper orbs: cyan robot, floating and bobbing like the books.
+    for (const orb of this.aiViews) {
+      const visible = !orb.taken && orb.x > left - 1.5 && orb.x < right + 1.5;
+      orb.img.setVisible(visible);
+      if (visible) {
+        const bob = Math.sin(this.runTime * 3.5 + orb.x * 1.1) * 0.09;
+        orb.img.setPosition(
+          this.screenX(orb.x),
+          this.screenY(orb.y + AI_ORB.size / 2 + bob),
+        );
+        orb.img.setDisplaySize(AI_ORB.draw * zoom, AI_ORB.draw * zoom);
+      }
+    }
+
     this.drawHero();
+    this.drawShieldRing();
     this.updateLabels(left, right);
+  }
+
+  /** Cyan shield ring around the hero while a shield is active. */
+  private drawShieldRing(): void {
+    if (!this.shielded) {
+      this.shieldRing.setVisible(false);
+      return;
+    }
+    const feet = Math.max(-0.06, this.vertical.y + FOOT_OFFSET);
+    const size = 4.8 * this.zoom;
+    const pulse = Math.sin(this.runTime * 6);
+    this.shieldRing
+      .setVisible(true)
+      .setPosition(this.screenX(this.worldX), this.screenY(feet + 1.76))
+      .setDisplaySize(size * (1 + pulse * 0.04), size * (1 + pulse * 0.04))
+      .setAlpha(0.84 + pulse * 0.16);
   }
 
   /** First-appearance labels ("বাধা", "বই") floating above the item. */
@@ -764,6 +971,36 @@ export class RunnerScene extends Phaser.Scene {
           l.text,
           this.screenX(l.book.x),
           this.screenY(l.book.y + BOOK.size + 0.55),
+        );
+      }
+    }
+
+    if (!this.labeledAi) {
+      let first: AiView | undefined;
+      for (const a of this.aiViews) {
+        if (a.taken) continue;
+        if (a.x > left && a.x < right) {
+          if (!first || a.x < first.x) first = a;
+        }
+      }
+      if (first) {
+        this.labeledAi = true;
+        this.aiLabel = {
+          text: this.makeChip('AI', '#006E78', '#E6FDFF'),
+          orb: first,
+        };
+      }
+    }
+    if (this.aiLabel) {
+      const l = this.aiLabel;
+      if (l.orb.taken || l.orb.x < left - 1) {
+        l.text.destroy();
+        this.aiLabel = null;
+      } else {
+        this.placeChip(
+          l.text,
+          this.screenX(l.orb.x),
+          this.screenY(l.orb.y + AI_ORB.size + 0.55),
         );
       }
     }
@@ -990,6 +1227,8 @@ export class RunnerScene extends Phaser.Scene {
     if (this.over) return;
     this.over = true;
     this.hintActive = false;
+    this.shielded = false;
+    this.shieldRing.setVisible(false);
     this.hintOverlay.setVisible(false);
     this.tweens.killTweensOf(this.hintHand);
     this.hintHand.setScale(1);
@@ -1036,9 +1275,12 @@ export class RunnerScene extends Phaser.Scene {
     this.walls = [];
     this.bunting = [];
     this.bookViews = [];
+    this.aiViews = [];
     this.bgStrip = [];
     this.obstacleLabel = null;
     this.bookLabel = null;
+    this.aiLabel = null;
+    this.aiToast = null;
   }
 }
 
